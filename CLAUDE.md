@@ -16,7 +16,8 @@ z8530 SCC, AM9512 FPU, MMU, and the video state machine.
   keyboard/mouse adapters, ProFile) → `rtl/top.sv` (the Lisa machine) →
   CPU_board / IO_board / mem_board.
 - Framework: `sys/` (MiSTer sys_top, hps_io, ascal scaler, video_freak, etc.) —
-  generally do NOT edit; `sys/sys_top.sdc` was tweaked (clock groups).
+  upstream Template_MiSTer, never edit. `rtl/pll.sv` keeps the hierarchy
+  `emu|pll|pll_inst|altera_pll_i` so the stock `sys_top.sdc` clock groups match.
 - Build files: `Apple-Lisa.qsf`, `Apple-Lisa.qpf`, `files.qip` (source list).
   (Project/revision renamed Lisa → Apple-Lisa for the MiSTer-Devel release.)
 

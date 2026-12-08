@@ -3,95 +3,9 @@
 
 `timescale 1 ps / 1 ps
 
-module emu (
-    // Master Clock and Reset
-    input  wire        CLK_50M,
-    input  wire  [1:0] RESET,
-
-    // HPS Bus Interface (OSD, SD card, etc.)
-    inout  wire [48:0] HPS_BUS,
-
-    // Video Output (VGA / Analog)
-    output wire        CLK_VIDEO,
-    output wire        CE_PIXEL,
-    output wire  [7:0] VGA_R,
-    output wire  [7:0] VGA_G,
-    output wire  [7:0] VGA_B,
-    output wire        VGA_HS,
-    output wire        VGA_VS,
-    output wire        VGA_DE,
-    output wire  [7:0] VGA_F1,
-    output wire  [5:0] VGA_SL,
-    output wire        VGA_SCALER,
-    output wire        VGA_DISABLE,
-
-    // Video Aspect Ratio / Scale controls
-    output wire [12:0] VIDEO_ARX,
-    output wire [12:0] VIDEO_ARY,
-    output wire        HDMI_FREEZE,
-    output wire        HDMI_BLACKOUT,
-    output wire        HDMI_BOB_DEINT,
-
-    // Audio Output
-    input  wire        CLK_AUDIO,
-    output wire [15:0] AUDIO_L,
-    output wire [15:0] AUDIO_R,
-    output wire        AUDIO_S,
-    output wire        AUDIO_MIX,
-
-    // SD Card / SPI Interface
-    output wire        SD_SCK,
-    output wire        SD_MOSI,
-    input  wire        SD_MISO,
-    output wire        SD_CS,
-    input  wire        SD_CD,
-
-    // SDRAM Interface (16-bit)
-    output wire        SDRAM_CLK,
-    output wire        SDRAM_CKE,
-    output wire [12:0] SDRAM_A,
-    output wire  [1:0] SDRAM_BA,
-    inout  wire [15:0] SDRAM_DQ,
-    output wire        SDRAM_DQML,
-    output wire        SDRAM_DQMH,
-    output wire        SDRAM_nCS,
-    output wire        SDRAM_nCAS,
-    output wire        SDRAM_nRAS,
-    output wire        SDRAM_nWE,
-
-    // User I/O / LEDs
-    output wire        LED_USER,
-    output wire        LED_POWER,
-    output wire        LED_DISK,
-    output wire  [1:0] BUTTONS,
-
-    // Serial/UART Interface
-    input  wire        UART_CTS,
-    output wire        UART_RTS,
-    input  wire        UART_RXD,
-    output wire        UART_TXD,
-    output wire        UART_DTR,
-    input  wire        UART_DSR,
-
-    input  wire  [6:0] USER_IN,
-    output wire  [6:0] USER_OUT,
-
-    input  wire        OSD_STATUS,
-
-    // MiSTer DDRAM, ADC, and HDMI video info ports
-    inout  wire  [3:0] ADC_BUS,
-    output wire        DDRAM_CLK,
-    output wire [28:0] DDRAM_ADDR,
-    output wire  [1:0] DDRAM_BURSTCNT,
-    input  wire        DDRAM_BUSY,
-    input  wire [63:0] DDRAM_DOUT,
-    input  wire        DDRAM_DOUT_READY,
-    output wire        DDRAM_RD,
-    output wire [63:0] DDRAM_DIN,
-    output wire  [7:0] DDRAM_BE,
-    output wire        DDRAM_WE,
-    input  wire [11:0] HDMI_WIDTH,
-    input  wire [11:0] HDMI_HEIGHT
+module emu
+(
+	`include "sys/emu_ports.vh"
 );
 
     wire  [5:0] CONT_core;
@@ -102,7 +16,7 @@ module emu (
 
     assign DDRAM_CLK = 1'b0;
     assign DDRAM_ADDR = 29'b0;
-    assign DDRAM_BURSTCNT = 2'b0;
+    assign DDRAM_BURSTCNT = 8'b0;
     assign DDRAM_RD = 1'b0;
     assign DDRAM_DIN = 64'b0;
     assign DDRAM_BE = 8'b0;
@@ -120,7 +34,7 @@ module emu (
         if (profile_active)            disk_led_cnt <= {25{1'b1}};
         else if (disk_led_cnt != 0)    disk_led_cnt <= disk_led_cnt - 1'b1;
     end
-    assign LED_DISK  = |disk_led_cnt;
+    assign LED_DISK  = {1'b0, |disk_led_cnt};
     assign LED_POWER = 0;
     assign BUTTONS   = 0;
     // Lisa native video is ~720x364 @ ~22.75 kHz Hsync -- BELOW a standard VGA
@@ -276,7 +190,7 @@ module emu (
     wire usbclk_en;        // ~12MHz usbclk clock-enable strobe, generated inside top from clk_sys
     wire pll_locked;
 
-    pll main_pll (
+    pll pll (
         .refclk(CLK_50M),
         .rst(1'b0),
         .outclk_0(clk_sys),  // 81.5 MHz system / master clock
@@ -288,7 +202,7 @@ module emu (
     reg n_reset = 0;
     always_ff @(posedge clk_sys) begin
         reg [15:0] rst_cnt;
-        if (!pll_locked || status[0] || buttons[1] || RESET[0]) begin
+        if (!pll_locked || status[0] || buttons[1] || RESET) begin
             rst_cnt <= '1;
             n_reset <= 0;
         end else if (rst_cnt) begin
@@ -601,7 +515,7 @@ module emu (
     assign AUDIO_L = audio_sample;
     assign AUDIO_R = audio_sample;
     assign AUDIO_S = 1'b0;
-    assign AUDIO_MIX = 1'b0;
+    assign AUDIO_MIX = 2'b00;
 
     // SDRAM Controller Interface
     wire _CE_SRAM;
