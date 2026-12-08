@@ -81,8 +81,8 @@ module emu
     localparam CONF_STR = {
         "Apple-Lisa;UART19200:9600:4800:2400:1200:300;",
         "-;",
-        "S0,IMGVHD,Mount Hard Disk;",
-        "S1,DC4DSKIMG,Mount Floppy;",
+        "S0,IM*VHD,Mount Hard Disk;",
+        "S1,IM*DC*DSK,Mount Floppy;",
         "-;",
         "O9A,Aspect ratio,4:3,Original,Full Screen,[ARC1];",
         "OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",

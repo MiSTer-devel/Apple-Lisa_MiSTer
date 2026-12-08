@@ -43,8 +43,7 @@ when the Lisa failed" disk‑check dialog on the next boot.
 ### Mounting a ProFile disk
 
 ProFile images live in `/media/fat/games/Apple-Lisa/` and are
-**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes). Mount
-one from the OSD (`Mount Hard Disk`), or auto‑mount at launch with an `.mgl` file:
+**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes), named `.img`, `.image` or `.vhd`. Mount one from the OSD (`Mount Hard Disk`), or auto‑mount at launch with an `.mgl` file:
 
 ```xml
 <mistergamedescription>
@@ -60,12 +59,7 @@ The core emulates the Lisa's internal **Sony 400K 3.5″ floppy drive** (slot `S
 a floppy and save documents to one from the Office System desktop; writes are
 flushed back to the disk image on the SD card.
 
-Floppy images are standard **DiskCopy 4.2** (`.dc42`) 400 KB images. **Important —
-rename `.dc42` to `.dc4`:** MiSTer's file browser matches three‑character
-extensions, so a `.dc42` file will *not* appear in the `Mount Floppy` list.
-Rename (or copy) it to `.dc4` and it shows up; `.dsk` and `.img` floppy images
-also work. (Auto‑mounting a `.dc42` by explicit path in an `.mgl` file still
-works — the extension filter only affects the OSD browser.)
+Floppy images are standard **DiskCopy 4.2** 400 KB images. The `Mount Floppy` list shows them under any of their usual extensions: `.dc42`, `.dc`, `.image`, `.img` or `.dsk`.
 
 To save to a floppy from the desktop it must already be in Lisa Office System
 format — **formatting/initializing a blank floppy in the core does not work yet**
