@@ -264,7 +264,7 @@ module emu
     // straddles _HSYNC -> the ~50px left white bar. Now the horizontal offset is
     // just the read pointer X0 (live-tunable on the LVID source) and the DE
     // window is fixed, so no bar is possible at any offset.
-    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd70  : vid_src[10:0];
+    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd71  : vid_src[10:0];
     wire [10:0] origin_delay= (vid_src[15:11] == 5'd0) ? 11'd144 : {vid_src[15:11], 4'b0};
 
     localparam [10:0] H_ACTIVE = 11'd720;  // active dots per line

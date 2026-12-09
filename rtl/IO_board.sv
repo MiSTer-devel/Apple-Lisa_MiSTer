@@ -1853,19 +1853,10 @@ module IO_board(
         end
     end
     `ifndef SIMULATION
-    altsource_probe #(
-        .sld_auto_instance_index ("YES"), .sld_instance_index (0),
-        .instance_id ("LIO"), .probe_width (64), .source_width (1),
-        .source_initial_value ("0"), .enable_metastability ("NO")
-    // LIO now repurposed for ProFile-enable diagnosis (error-50 keyboard-VIA
-    // debug is solved). Layout: [63:48]=pen_fall_cnt [47:32]=cmdu_edge_cnt
-    // [31:24]=kv_wr_cnt [23:16]=kv_rd_cnt [15:8]=pp_io_nz
-    // [7]=_ProFile_EN [6]=_CMD_ungated [5]=_CMD [4]=_PSTRB [3:0]=0
-    ) u_io_probe ( .source(), .probe({
-        dbg_pen_fall_cnt, dbg_cmdu_edge_cnt,
-        dbg_kv_wr_cnt, dbg_kv_rd_cnt, dbg_pp_io_nz,
-        _ProFile_EN, _CMD_ungated, _CMD, _PSTRB, dbg_cmd_while_en
-    }), .source_clk(clk_sys), .source_ena(1'b1) );
+    // The bring-up ISSP "LIO" (pen_fall_cnt, cmdu_edge_cnt, kv_wr/rd_cnt,
+    // pp_io_nz) is removed for release: its pp_io_nz capture sat on the
+    // CPU-address -> I/O-decode critical path. The dbg_* registers above now
+    // have no load in synthesis and are pruned; Verilator still sees them.
     // LSEQ: GCR read diagnosis. [63]=saw D5 AA 96 (addr mark) [62]=saw D5 AA AD
     //   (data mark) [61]=saw DE AA data epilogue (framing held to field end)
     //   [60]=FDIR_ever [59]=FDIR [47:32]=valid byte count
