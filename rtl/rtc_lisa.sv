@@ -48,11 +48,21 @@ module rtc_lisa
 	wire [7:0] h_month = rtc[39:32];   // month 1..12, BCD
 	wire [7:0] h_year  = rtc[47:40];   // year 2000-based, BCD (0x26 = 2026)
 
-	wire [7:0] year_bin  = bcd2bin(h_year);            // 0..99  -> 2000+year
+	// The conversion is pipelined over four clk stages (s1..s4) so it meets
+	// timing at clk_sys. A packet is only committed when the settle timer
+	// below runs out, which takes longer than the pipeline, so the result is
+	// the same as the old single-cycle version.
+
+	// s1: BCD -> binary
+	reg  [7:0] year_bin, mon_bin, day_bin;
+	always @(posedge clk) begin
+		year_bin <= bcd2bin(h_year);                  // 0..99  -> 2000+year
+		mon_bin  <= bcd2bin(h_month);                 // 1..12
+		day_bin  <= bcd2bin(h_day);                   // 1..31
+	end
+
 	wire [11:0] year_full = 12'd2000 + {4'd0, year_bin};
 	wire        leap      = (year_full[1:0] == 2'b00); // 2000..2099: leap iff /4
-	wire [7:0]  mon_bin   = bcd2bin(h_month);          // 1..12
-	wire [7:0]  day_bin   = bcd2bin(h_day);            // 1..31
 
 	// year slot = (year_full - 1980) mod 16, as a 4-bit binary nibble
 	wire [11:0] yr_off    = year_full - 12'd1980;
@@ -79,14 +89,34 @@ module rtc_lisa
 	end
 
 	wire        add_leap = leap && (mon_bin > 8'd2);
-	wire [8:0]  doy      = days_before + {1'b0, day_bin} + (add_leap ? 9'd1 : 9'd0); // 1..366
 
-	// day-of-year -> 3 BCD nibbles (hundreds/tens/units)
-	wire [3:0]  doy_h = (doy >= 9'd300) ? 4'd3 : (doy >= 9'd200) ? 4'd2 :
-	                    (doy >= 9'd100) ? 4'd1 : 4'd0;
-	wire [8:0]  doy_r = doy - {5'd0, doy_h}*9'd100;
-	wire [3:0]  doy_t = doy_r / 9'd10;
-	wire [3:0]  doy_u = doy_r % 9'd10;
+	// s2: day of year, 1..366
+	reg  [8:0]  doy;
+	reg  [3:0]  year_slot_r;
+	always @(posedge clk) begin
+		doy         <= days_before + {1'b0, day_bin} + (add_leap ? 9'd1 : 9'd0);
+		year_slot_r <= year_slot;
+	end
+
+	// s3: day-of-year hundreds digit and remainder
+	reg  [3:0]  doy_h, year_slot_r2;
+	reg  [8:0]  doy_r;
+	always @(posedge clk) begin
+		if      (doy >= 9'd300) begin doy_h <= 4'd3; doy_r <= doy - 9'd300; end
+		else if (doy >= 9'd200) begin doy_h <= 4'd2; doy_r <= doy - 9'd200; end
+		else if (doy >= 9'd100) begin doy_h <= 4'd1; doy_r <= doy - 9'd100; end
+		else                    begin doy_h <= 4'd0; doy_r <= doy;          end
+		year_slot_r2 <= year_slot_r;
+	end
+
+	// s4: tens and units digits
+	reg  [3:0]  doy_t, doy_u, doy_h_r, year_slot_r3;
+	always @(posedge clk) begin
+		doy_t        <= doy_r / 9'd10;
+		doy_u        <= doy_r % 9'd10;
+		doy_h_r      <= doy_h;
+		year_slot_r3 <= year_slot_r2;
+	end
 
 	// assemble the 16 nibbles (idx 0..15)
 	wire [63:0] packet = {
@@ -99,8 +129,8 @@ module rtc_lisa
 		h_hour[7:4],   // 9 : hour tens
 		doy_u,         // 8 : day units
 		doy_t,         // 7 : day tens
-		doy_h,         // 6 : day hundreds
-		year_slot,     // 5 : year (binary 0..15)
+		doy_h_r,       // 6 : day hundreds
+		year_slot_r3,  // 5 : year (binary 0..15)
 		4'd0,          // 4 : timer
 		4'd0,          // 3
 		4'd0,          // 2
@@ -109,25 +139,30 @@ module rtc_lisa
 	};
 
 	// ---- Update-toggle edge detect + settle --------------------------------
-	// RTC[64] flips on each fresh HPS snapshot. Wait a few clk for the 4 words
-	// to be stable, then latch the packet and pulse load_req once.
+	// RTC[64] flips when the HPS RTC command STARTS; hps_io writes the four
+	// data words after that, at HPS speed. So once a toggle is seen, keep
+	// restarting the settle timer while the data is still changing, and only
+	// commit after it has been quiet for 65535 clk (~0.8ms), which also covers
+	// the s1..s4 pipeline. Then latch the packet and pulse load_req once.
 	reg        tgl_d, tgl_d2;
-	reg [3:0]  settle;
+	reg [47:0] rtc_d;
+	reg [15:0] settle;
 	always @(posedge clk) begin
 		load_req <= 1'b0;
+		rtc_d    <= rtc[47:0];
 		if (rst) begin
 			tgl_d   <= rtc[64];
 			tgl_d2  <= rtc[64];
-			settle  <= 4'd0;
+			settle  <= 16'd0;
 			valid   <= 1'b0;
 		end else begin
 			tgl_d  <= rtc[64];
 			tgl_d2 <= tgl_d;
-			if (tgl_d ^ tgl_d2) begin
-				settle <= 4'd8;                 // new toggle: start settle timer
-			end else if (settle != 4'd0) begin
-				settle <= settle - 4'd1;
-				if (settle == 4'd1) begin       // settled -> commit
+			if ((tgl_d ^ tgl_d2) || (settle != 16'd0 && rtc_d != rtc[47:0])) begin
+				settle <= 16'hFFFF;             // (re)start settle timer
+			end else if (settle != 16'd0) begin
+				settle <= settle - 16'd1;
+				if (settle == 16'd1) begin       // settled -> commit
 					nibbles  <= packet;
 					valid    <= 1'b1;
 					load_req <= 1'b1;

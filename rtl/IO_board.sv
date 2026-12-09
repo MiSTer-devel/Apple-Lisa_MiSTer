@@ -1167,7 +1167,11 @@ module IO_board(
         .rtsa_n(RTSA), // RTS output, active low
         .dtra_n(DTRA), // DTR output, active low
         // And the Serial B port
-        .rxcb(clk_sys), // RX clock input, hooks to the 3.68MHz crystal on the I/O board
+        // RX clock input. On the Lisa this pin is the 3.6864MHz crystal; the
+        // SCC's RTXC_XTAL_FULLRATE_B mode models that internally. It used to be
+        // fed clk_sys, which the SCC then sampled with clk_sys itself: no usable
+        // edges, and a hold-time violation.
+        .rxcb(1'b0),
         .txcb(CTSB_TRXCB), // TX clock input, tied together with CTSB
         .rxdb(RXDB), // RX data input
         .txdb(TXDB), // TX data output
