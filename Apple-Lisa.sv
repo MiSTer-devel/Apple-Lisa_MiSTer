@@ -62,15 +62,21 @@ module emu
     assign UART_RTS = ~scc_rtsb_n;
     assign UART_DTR = ~scc_dtrb_n;
 
-    // Aspect Ratio Configuration (Lisa screen is approx 4:3)
+    // Aspect Ratio Configuration. "Original" is the real screen shape: the
+    // Lisa's ~4:3 with the H ROM, the Screen Kit's square pixels (608:431)
+    // with the 3A ROM. There is no raw pixel-count option: 720:364 would
+    // stretch the H ROM picture to ~2:1. ar 1..3 map to video_freak's
+    // Full Screen / ARC1 / ARC2 codes (ARX 1..3, ARY 0).
     wire [1:0] ar = status[10:9];
+    wire [11:0] ar_nx = status[7] ? 12'd608 : 12'd4;
+    wire [11:0] ar_ny = status[7] ? 12'd431 : 12'd3;
     video_freak video_freak
     (
         .*,
         .VGA_DE_IN(VGA_DE_core),
         .VGA_DE(),
-        .ARX((!ar) ? 12'd4 : (ar - 1'd1)),
-        .ARY((!ar) ? 12'd3 : 12'd0),
+        .ARX((!ar) ? ar_nx : {10'd0, ar}),
+        .ARY((!ar) ? ar_ny : 12'd0),
         .CROP_SIZE(0),
         .CROP_OFF(0),
         .SCALE(status[12:11])
@@ -84,7 +90,7 @@ module emu
         "S0,IM*VHD,Mount Hard Disk;",
         "S1,IM*DC*DSK,Mount Floppy;",
         "-;",
-        "O9A,Aspect ratio,4:3,Original,Full Screen,[ARC1];",
+        "O9A,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
         "OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
         "-;",
         "O34,RAM Size,512KB,1MB,1.5MB,2MB;",
@@ -264,10 +270,24 @@ module emu
     // straddles _HSYNC -> the ~50px left white bar. Now the horizontal offset is
     // just the read pointer X0 (live-tunable on the LVID source) and the DE
     // window is fixed, so no bar is possible at any offset.
-    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd71  : vid_src[10:0];
-    wire [10:0] origin_delay= (vid_src[15:11] == 5'd0) ? 11'd144 : {vid_src[15:11], 4'b0};
+    // Two rasters, picked by the CPU ROM option (status[7]), because the 3A
+    // boot ROM ships with the Macintosh XL Screen Kit's video state ROM:
+    //   H  ROM: 720x364, 56-word (896-dot) lines, _HSYNC rises at word 43
+    //   3A ROM: 608x431 square pixels, 48-word (768-dot) lines, _HSYNC at 37
+    // Both figures come straight from VSROM_{H,3A}.mem (bit 0 = end of line,
+    // bit 2 = _clr_vid_clk, low outside the active fetch, bit 6 = _HSYNC).
+    // Content starts (line_words - hs_word) * 16 + ~7 dots after _HSYNC rises:
+    // 215 for H, 183 for 3A. An origin of 144 (H) or 112 (3A) puts the line
+    // origin in the blanking gap and both pictures at buffer index 71.
+    reg mode_3a = 1'b0;
+    always_ff @(posedge clk_sys) mode_3a <= status[7];
 
-    localparam [10:0] H_ACTIVE = 11'd720;  // active dots per line
+    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd71 : vid_src[10:0];
+    wire [10:0] origin_def  = mode_3a ? 11'd112 : 11'd144;
+    wire [10:0] origin_delay= (vid_src[15:11] == 5'd0) ? origin_def
+                                                        : {vid_src[15:11], 4'b0};
+
+    wire [10:0] H_ACTIVE = mode_3a ? 11'd608 : 11'd720; // active dots per line
     localparam [10:0] HS_WIDTH = 11'd64;   // regenerated HS pulse width
     localparam [10:0] DE_START = 11'd20;   // fixed DE window start (dots from origin)
 
@@ -304,7 +324,8 @@ module emu
     // (~751 dots vs 895) — VA falls mid-line. video_freak/ascal measure that
     // first line, so we SKIP it: anchor the 363-line active window on the line
     // AFTER VA falls, so the first measured line is a full 895-dot line.
-    localparam [9:0] V_ACTIVE = 10'd363;
+    // 363 of the H ROM's 364 lines, 430 of the 3A ROM's 431 (first one skipped).
+    wire [9:0] V_ACTIVE = mode_3a ? 10'd430 : 10'd363;
     reg hs_de = 1;
     reg va_line = 1;                 // VA_overflow sampled at previous line
     reg va_fell = 0;                 // VA fell last line -> anchor on THIS one
@@ -331,7 +352,7 @@ module emu
             wr_sel <= ~wr_sel;                    // new line origin -> ping-pong
         end else
             hcnt   <= hcnt + 11'd1;
-        v_active <= (vcnt < V_ACTIVE);            // exactly 364 active lines
+        v_active <= (vcnt < V_ACTIVE);            // fixed active line count
         hs_out   <= (hcnt < HS_WIDTH);            // regen HS at origin (in blank)
     end
 

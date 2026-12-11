@@ -75,9 +75,8 @@ be flushed.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, or 3×. The Lisa was famously
   under‑powered, so 2×/3× make the Office System far more pleasant. (4× was
   removed — the memory cycle is one clock too short to be reliable.)
-- **Aspect Ratio / Scale** — standard MiSTer scaler options for the Lisa's
-  720×364 display.
-- **CPU ROM / I/O ROM** — select ROM revisions.
+- **Aspect Ratio / Scale** — standard MiSTer scaler options. "Original" gives the Lisa's ~4:3 screen for 720×364, or square pixels for 608×431.
+- **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
 - **Screen Color** — paper‑white, green, or amber CRT emulation.
 
 ### Keyboard & mouse
