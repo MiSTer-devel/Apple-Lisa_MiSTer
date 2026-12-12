@@ -625,9 +625,13 @@ module CPU_board(
     // Note that the RAM outputs never go high-z; instead they go to 1's when not selected
     // This simulates the pull-up resistors on the original board
     // For some reason, setting MMU_RAM_out to tri1 doesn't work, so we have to do it that way instead
+    // Keep reset off the high-fanout segment inputs of the asynchronous read mux.
+    wire [9:0] mmu_index = {UA_CPU[19:17], UA_CPU[21], UA_CPU[22], UA_CPU[23],
+                            MS2, UA_CPU[20], B_L, MS1};
     MMU_RAM_2148 low_MMU_RAM(
         .clk(clk_sys),
-        .A_MMU({UA[19:17], UA[21], UA[22], UA[23], MS2, UA[20], B_L, MS1}),
+        .A_MMU(mmu_index),
+        .reset_segment(!_RESET),
         ._CS(1'b0),
         ._WE(_MMU_reg_WE),
         .D_in(TD[3:0]),
@@ -635,7 +639,8 @@ module CPU_board(
     );
     MMU_RAM_2148 mid_MMU_RAM(
         .clk(clk_sys),
-        .A_MMU({UA[19:17], UA[21], UA[22], UA[23], MS2, UA[20], B_L, MS1}),
+        .A_MMU(mmu_index),
+        .reset_segment(!_RESET),
         ._CS(1'b0),
         ._WE(_MMU_reg_WE),
         .D_in(TD[7:4]),
@@ -643,7 +648,8 @@ module CPU_board(
     );
     MMU_RAM_2148 high_MMU_RAM(
         .clk(clk_sys),
-        .A_MMU({UA[19:17], UA[21], UA[22], UA[23], MS2, UA[20], B_L, MS1}),
+        .A_MMU(mmu_index),
+        .reset_segment(!_RESET),
         ._CS(_MMU_highreg_CS),
         ._WE(_MMU_reg_WE),
         .D_in(TD[11:8]),
