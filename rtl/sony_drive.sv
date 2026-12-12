@@ -322,6 +322,7 @@ module sony_drive #(
     wire [11:0] tag_cnt  = {6'd0, spt, 2'b00} + {7'd0, spt, 1'b0}; // spt*6 tag words
 
     localparam LD_IDLE=4'd0, LD_SETUP=4'd1, LD_REQ=4'd2, LD_STREAM=4'd3, LD_BLKDONE=4'd4,
+               FB_SECTOR=4'd5,
                FB_SETUP=4'd8, FB_RDREQ=4'd9, FB_RDSTR=4'd10, FB_PATCH=4'd11,
                FB_WRREQ=4'd12, FB_WRSTR=4'd13;
     reg [3:0]  ld_state;
@@ -332,6 +333,7 @@ module sony_drive #(
     reg [11:0] wcount;
     reg [11:0] dst_wbase;
     reg [6:0]  loaded_track = 7'd127;  // invalid at power-up so the first track loads
+    reg [9:0]  cached_sector_base;   // first sector of the track in the buffer
     reg        sd_ack_d;
 
     wire [19:0] job_src = (job==1'b0) ? data_src : tag_src;
@@ -377,9 +379,10 @@ module sony_drive #(
     reg  [3:0] fb_clr_sec = 4'd0;
     reg  [7:0] fb_flushed = 8'd0;              // sectors flushed (probe)
 
-    wire [9:0]  fb_sabs    = soff + {6'd0, fb_sector};
-    wire [19:0] fb_tagaddr = DC42_TAG_BASE[19:0] + {7'd0, fb_sabs, 3'b000}
-                                        + {8'd0, fb_sabs, 2'b00};   // +s_abs*12
+    reg  [9:0]  fb_sabs;
+    reg  [19:0] fb_tagaddr;
+    wire [8:0]  fb_tag_offset = fb_tagaddr[8:0];
+    wire        fb_tag_split  = fb_tag_offset > 9'd500;
     wire [3:0]  fb_pick =
         wr_dirty[0]?4'd0 : wr_dirty[1]?4'd1 : wr_dirty[2]?4'd2 : wr_dirty[3]?4'd3 :
         wr_dirty[4]?4'd4 : wr_dirty[5]?4'd5 : wr_dirty[6]?4'd6 : wr_dirty[7]?4'd7 :
@@ -406,7 +409,7 @@ module sony_drive #(
                     if (fb_ok) begin
                         fb_sector <= fb_pick;
                         fb_job    <= 3'd0;
-                        ld_state  <= FB_SETUP;
+                        ld_state  <= FB_SECTOR;
                     end else if (need_load && wr_dirty == 12'd0) begin
                         ld_track <= driveTrack;   // latch the track for this load
                         job      <= 1'b0;
@@ -414,10 +417,19 @@ module sony_drive #(
                     end
                 end
 
+                FB_SECTOR: begin
+                    fb_sabs  <= cached_sector_base + {6'd0, fb_sector};
+                    ld_state <= FB_SETUP;
+                end
+
                 FB_SETUP: begin
                     fb_ph <= 2'd0;
                     case (fb_job)
                     3'd0: begin
+                        // Prepare the tag address while starting the data block.
+                        if (image_tags)
+                            fb_tagaddr <= DC42_TAG_BASE[19:0] + {7'd0, fb_sabs, 3'b000}
+                                                            + {8'd0, fb_sabs, 2'b00};
                         fb_lba <= {10'd0, fb_sabs};             // data block s_abs
                         fb_lo  <= data_offset;  fb_hi <= 10'd512;
                         fb_soff_cur <= 10'd0;  fb_istag <= 1'b0;
@@ -431,13 +443,12 @@ module sony_drive #(
                         ld_state <= FB_RDREQ;
                     end
                     3'd2: begin
-                        fb_lba <= fb_tagaddr[19:9];             // tag block
-                        fb_lo  <= {1'b0, fb_tagaddr[8:0]};
-                        fb_len1 <= (fb_tagaddr[8:0] <= 9'd500) ? 4'd12
-                                 : (4'd0 - fb_tagaddr[3:0]);    // 16-off[3:0] = 512-off (off>=501)
-                        fb_hi  <= {1'b0, fb_tagaddr[8:0]} +
-                                  ((fb_tagaddr[8:0] <= 9'd500) ? 10'd12
-                                   : (10'd512 - {1'b0, fb_tagaddr[8:0]}));
+                        fb_lba <= {9'd0, fb_tagaddr[19:9]};     // tag block
+                        fb_lo  <= {1'b0, fb_tag_offset};
+                        // A split leaves 1 to 11 bytes in this block, so the
+                        // low four bits of 512 - offset give the full length.
+                        fb_len1 <= fb_tag_split ? (4'd0 - fb_tag_offset[3:0]) : 4'd12;
+                        fb_hi  <= fb_tag_split ? 10'd512 : ({1'b0, fb_tag_offset} + 10'd12);
                         fb_soff_cur <= 10'd0;  fb_istag <= 1'b1;
                         ld_state <= FB_RDREQ;
                     end
@@ -528,6 +539,8 @@ module sony_drive #(
                 end
 
                 LD_SETUP: begin
+                    if (!job)
+                        cached_sector_base <= soff;
                     cur_block     <= job_src[19:8];
                     skip_left     <= job_src[7:0];
                     words_written <= 12'd0;
