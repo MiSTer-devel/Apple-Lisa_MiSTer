@@ -1,4 +1,17 @@
 set_global_assignment -name QIP_FILE sys/sys.qip
+# Include ROMs in Quartus archives even when discovery misses parameterized
+# $readmemh filenames. DSE restores each seed into a separate directory.
+set_global_assignment -name MISC_FILE rtl/CPU_LOW_H.mem
+set_global_assignment -name MISC_FILE rtl/CPU_HIGH_H.mem
+set_global_assignment -name MISC_FILE rtl/CPU_LOW_3A.mem
+set_global_assignment -name MISC_FILE rtl/CPU_HIGH_3A.mem
+set_global_assignment -name MISC_FILE rtl/VSROM_H.mem
+set_global_assignment -name MISC_FILE rtl/VSROM_3A.mem
+set_global_assignment -name MISC_FILE rtl/IOROM_A8.mem
+set_global_assignment -name MISC_FILE rtl/IOROM_40.mem
+set_global_assignment -name MISC_FILE rtl/P6A.mem
+set_global_assignment -name MISC_FILE rtl/microrom.mem
+set_global_assignment -name MISC_FILE rtl/nanorom.mem
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sdram_ctrl.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sdram_lisa.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ps2_kbd.sv
