@@ -3,95 +3,9 @@
 
 `timescale 1 ps / 1 ps
 
-module emu (
-    // Master Clock and Reset
-    input  wire        CLK_50M,
-    input  wire  [1:0] RESET,
-
-    // HPS Bus Interface (OSD, SD card, etc.)
-    inout  wire [48:0] HPS_BUS,
-
-    // Video Output (VGA / Analog)
-    output wire        CLK_VIDEO,
-    output wire        CE_PIXEL,
-    output wire  [7:0] VGA_R,
-    output wire  [7:0] VGA_G,
-    output wire  [7:0] VGA_B,
-    output wire        VGA_HS,
-    output wire        VGA_VS,
-    output wire        VGA_DE,
-    output wire  [7:0] VGA_F1,
-    output wire  [5:0] VGA_SL,
-    output wire        VGA_SCALER,
-    output wire        VGA_DISABLE,
-
-    // Video Aspect Ratio / Scale controls
-    output wire [12:0] VIDEO_ARX,
-    output wire [12:0] VIDEO_ARY,
-    output wire        HDMI_FREEZE,
-    output wire        HDMI_BLACKOUT,
-    output wire        HDMI_BOB_DEINT,
-
-    // Audio Output
-    input  wire        CLK_AUDIO,
-    output wire [15:0] AUDIO_L,
-    output wire [15:0] AUDIO_R,
-    output wire        AUDIO_S,
-    output wire        AUDIO_MIX,
-
-    // SD Card / SPI Interface
-    output wire        SD_SCK,
-    output wire        SD_MOSI,
-    input  wire        SD_MISO,
-    output wire        SD_CS,
-    input  wire        SD_CD,
-
-    // SDRAM Interface (16-bit)
-    output wire        SDRAM_CLK,
-    output wire        SDRAM_CKE,
-    output wire [12:0] SDRAM_A,
-    output wire  [1:0] SDRAM_BA,
-    inout  wire [15:0] SDRAM_DQ,
-    output wire        SDRAM_DQML,
-    output wire        SDRAM_DQMH,
-    output wire        SDRAM_nCS,
-    output wire        SDRAM_nCAS,
-    output wire        SDRAM_nRAS,
-    output wire        SDRAM_nWE,
-
-    // User I/O / LEDs
-    output wire        LED_USER,
-    output wire        LED_POWER,
-    output wire        LED_DISK,
-    output wire  [1:0] BUTTONS,
-
-    // Serial/UART Interface
-    input  wire        UART_CTS,
-    output wire        UART_RTS,
-    input  wire        UART_RXD,
-    output wire        UART_TXD,
-    output wire        UART_DTR,
-    input  wire        UART_DSR,
-
-    input  wire  [6:0] USER_IN,
-    output wire  [6:0] USER_OUT,
-
-    input  wire        OSD_STATUS,
-
-    // MiSTer DDRAM, ADC, and HDMI video info ports
-    inout  wire  [3:0] ADC_BUS,
-    output wire        DDRAM_CLK,
-    output wire [28:0] DDRAM_ADDR,
-    output wire  [1:0] DDRAM_BURSTCNT,
-    input  wire        DDRAM_BUSY,
-    input  wire [63:0] DDRAM_DOUT,
-    input  wire        DDRAM_DOUT_READY,
-    output wire        DDRAM_RD,
-    output wire [63:0] DDRAM_DIN,
-    output wire  [7:0] DDRAM_BE,
-    output wire        DDRAM_WE,
-    input  wire [11:0] HDMI_WIDTH,
-    input  wire [11:0] HDMI_HEIGHT
+module emu
+(
+	`include "sys/emu_ports.vh"
 );
 
     wire  [5:0] CONT_core;
@@ -102,7 +16,7 @@ module emu (
 
     assign DDRAM_CLK = 1'b0;
     assign DDRAM_ADDR = 29'b0;
-    assign DDRAM_BURSTCNT = 2'b0;
+    assign DDRAM_BURSTCNT = 8'b0;
     assign DDRAM_RD = 1'b0;
     assign DDRAM_DIN = 64'b0;
     assign DDRAM_BE = 8'b0;
@@ -120,7 +34,7 @@ module emu (
         if (profile_active)            disk_led_cnt <= {25{1'b1}};
         else if (disk_led_cnt != 0)    disk_led_cnt <= disk_led_cnt - 1'b1;
     end
-    assign LED_DISK  = |disk_led_cnt;
+    assign LED_DISK  = {1'b0, |disk_led_cnt};
     assign LED_POWER = 0;
     assign BUTTONS   = 0;
     // Lisa native video is ~720x364 @ ~22.75 kHz Hsync -- BELOW a standard VGA
@@ -148,15 +62,21 @@ module emu (
     assign UART_RTS = ~scc_rtsb_n;
     assign UART_DTR = ~scc_dtrb_n;
 
-    // Aspect Ratio Configuration (Lisa screen is approx 4:3)
+    // Aspect Ratio Configuration. "Original" is the real screen shape: the
+    // Lisa's ~4:3 with the H ROM, the Screen Kit's square pixels (608:431)
+    // with the 3A ROM. There is no raw pixel-count option: 720:364 would
+    // stretch the H ROM picture to ~2:1. ar 1..3 map to video_freak's
+    // Full Screen / ARC1 / ARC2 codes (ARX 1..3, ARY 0).
     wire [1:0] ar = status[10:9];
+    wire [11:0] ar_nx = status[7] ? 12'd608 : 12'd4;
+    wire [11:0] ar_ny = status[7] ? 12'd431 : 12'd3;
     video_freak video_freak
     (
         .*,
         .VGA_DE_IN(VGA_DE_core),
         .VGA_DE(),
-        .ARX((!ar) ? 12'd4 : (ar - 1'd1)),
-        .ARY((!ar) ? 12'd3 : 12'd0),
+        .ARX((!ar) ? ar_nx : {10'd0, ar}),
+        .ARY((!ar) ? ar_ny : 12'd0),
         .CROP_SIZE(0),
         .CROP_OFF(0),
         .SCALE(status[12:11])
@@ -167,10 +87,10 @@ module emu (
     localparam CONF_STR = {
         "Apple-Lisa;UART19200:9600:4800:2400:1200:300;",
         "-;",
-        "S0,IMGVHD,Mount Hard Disk;",
-        "S1,DC4DSKIMG,Mount Floppy;",
+        "S0,IM*VHD,Mount Hard Disk;",
+        "S1,IM*DC*DSK,Mount Floppy;",
         "-;",
-        "O9A,Aspect ratio,4:3,Original,Full Screen,[ARC1];",
+        "O9A,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
         "OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
         "-;",
         "O34,RAM Size,512KB,1MB,1.5MB,2MB;",
@@ -276,7 +196,7 @@ module emu (
     wire usbclk_en;        // ~12MHz usbclk clock-enable strobe, generated inside top from clk_sys
     wire pll_locked;
 
-    pll main_pll (
+    pll pll (
         .refclk(CLK_50M),
         .rst(1'b0),
         .outclk_0(clk_sys),  // 81.5 MHz system / master clock
@@ -288,7 +208,7 @@ module emu (
     reg n_reset = 0;
     always_ff @(posedge clk_sys) begin
         reg [15:0] rst_cnt;
-        if (!pll_locked || status[0] || buttons[1] || RESET[0]) begin
+        if (!pll_locked || status[0] || buttons[1] || RESET) begin
             rst_cnt <= '1;
             n_reset <= 0;
         end else if (rst_cnt) begin
@@ -350,10 +270,24 @@ module emu (
     // straddles _HSYNC -> the ~50px left white bar. Now the horizontal offset is
     // just the read pointer X0 (live-tunable on the LVID source) and the DE
     // window is fixed, so no bar is possible at any offset.
-    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd70  : vid_src[10:0];
-    wire [10:0] origin_delay= (vid_src[15:11] == 5'd0) ? 11'd144 : {vid_src[15:11], 4'b0};
+    // Two rasters, picked by the CPU ROM option (status[7]), because the 3A
+    // boot ROM ships with the Macintosh XL Screen Kit's video state ROM:
+    //   H  ROM: 720x364, 56-word (896-dot) lines, _HSYNC rises at word 43
+    //   3A ROM: 608x431 square pixels, 48-word (768-dot) lines, _HSYNC at 37
+    // Both figures come straight from VSROM_{H,3A}.mem (bit 0 = end of line,
+    // bit 2 = _clr_vid_clk, low outside the active fetch, bit 6 = _HSYNC).
+    // Content starts (line_words - hs_word) * 16 + ~7 dots after _HSYNC rises:
+    // 215 for H, 183 for 3A. An origin of 144 (H) or 112 (3A) puts the line
+    // origin in the blanking gap and both pictures at buffer index 71.
+    reg mode_3a = 1'b0;
+    always_ff @(posedge clk_sys) mode_3a <= status[7];
 
-    localparam [10:0] H_ACTIVE = 11'd720;  // active dots per line
+    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd71 : vid_src[10:0];
+    wire [10:0] origin_def  = mode_3a ? 11'd112 : 11'd144;
+    wire [10:0] origin_delay= (vid_src[15:11] == 5'd0) ? origin_def
+                                                        : {vid_src[15:11], 4'b0};
+
+    wire [10:0] H_ACTIVE = mode_3a ? 11'd608 : 11'd720; // active dots per line
     localparam [10:0] HS_WIDTH = 11'd64;   // regenerated HS pulse width
     localparam [10:0] DE_START = 11'd20;   // fixed DE window start (dots from origin)
 
@@ -390,7 +324,8 @@ module emu (
     // (~751 dots vs 895) — VA falls mid-line. video_freak/ascal measure that
     // first line, so we SKIP it: anchor the 363-line active window on the line
     // AFTER VA falls, so the first measured line is a full 895-dot line.
-    localparam [9:0] V_ACTIVE = 10'd363;
+    // 363 of the H ROM's 364 lines, 430 of the 3A ROM's 431 (first one skipped).
+    wire [9:0] V_ACTIVE = mode_3a ? 10'd430 : 10'd363;
     reg hs_de = 1;
     reg va_line = 1;                 // VA_overflow sampled at previous line
     reg va_fell = 0;                 // VA fell last line -> anchor on THIS one
@@ -417,7 +352,7 @@ module emu (
             wr_sel <= ~wr_sel;                    // new line origin -> ping-pong
         end else
             hcnt   <= hcnt + 11'd1;
-        v_active <= (vcnt < V_ACTIVE);            // exactly 364 active lines
+        v_active <= (vcnt < V_ACTIVE);            // fixed active line count
         hs_out   <= (hcnt < HS_WIDTH);            // regen HS at origin (in blank)
     end
 
@@ -601,7 +536,7 @@ module emu (
     assign AUDIO_L = audio_sample;
     assign AUDIO_R = audio_sample;
     assign AUDIO_S = 1'b0;
-    assign AUDIO_MIX = 1'b0;
+    assign AUDIO_MIX = 2'b00;
 
     // SDRAM Controller Interface
     wire _CE_SRAM;

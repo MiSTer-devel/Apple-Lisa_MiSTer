@@ -96,3 +96,9 @@ work-obj*.cf
 /verilator/sim.vcxproj.filters
 /verilator/sim.vcxproj.user
 /verilator/verilate.sh
+/dse
+dse*.log
+dse*.qsf
+dse*.qpf
+*.dse
+/local

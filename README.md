@@ -43,8 +43,7 @@ when the Lisa failed" disk‑check dialog on the next boot.
 ### Mounting a ProFile disk
 
 ProFile images live in `/media/fat/games/Apple-Lisa/` and are
-**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes). Mount
-one from the OSD (`Mount Hard Disk`), or auto‑mount at launch with an `.mgl` file:
+**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes), named `.img`, `.image` or `.vhd`. Mount one from the OSD (`Mount Hard Disk`), or auto‑mount at launch with an `.mgl` file:
 
 ```xml
 <mistergamedescription>
@@ -60,12 +59,7 @@ The core emulates the Lisa's internal **Sony 400K 3.5″ floppy drive** (slot `S
 a floppy and save documents to one from the Office System desktop; writes are
 flushed back to the disk image on the SD card.
 
-Floppy images are standard **DiskCopy 4.2** (`.dc42`) 400 KB images. **Important —
-rename `.dc42` to `.dc4`:** MiSTer's file browser matches three‑character
-extensions, so a `.dc42` file will *not* appear in the `Mount Floppy` list.
-Rename (or copy) it to `.dc4` and it shows up; `.dsk` and `.img` floppy images
-also work. (Auto‑mounting a `.dc42` by explicit path in an `.mgl` file still
-works — the extension filter only affects the OSD browser.)
+Floppy images are standard **DiskCopy 4.2** 400 KB images. The `Mount Floppy` list shows them under any of their usual extensions: `.dc42`, `.dc`, `.image`, `.img` or `.dsk`.
 
 To save to a floppy from the desktop it must already be in Lisa Office System
 format — **formatting/initializing a blank floppy in the core does not work yet**
@@ -81,9 +75,8 @@ be flushed.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, or 3×. The Lisa was famously
   under‑powered, so 2×/3× make the Office System far more pleasant. (4× was
   removed — the memory cycle is one clock too short to be reliable.)
-- **Aspect Ratio / Scale** — standard MiSTer scaler options for the Lisa's
-  720×364 display.
-- **CPU ROM / I/O ROM** — select ROM revisions.
+- **Aspect Ratio / Scale** — standard MiSTer scaler options. "Original" gives the Lisa's ~4:3 screen for 720×364, or square pixels for 608×431.
+- **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
 - **Screen Color** — paper‑white, green, or amber CRT emulation.
 
 ### Keyboard & mouse
