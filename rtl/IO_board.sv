@@ -158,10 +158,12 @@ module IO_board(
     logic [7:0] FD_out_unlatched;
     logic RW_FDC_latched;
     logic _RW_FDC_unlatched;
+    logic [3:0] FDC_counter_clock_enables_rising;
+    wire fdc_phi = FDC_counter_clock_enables_rising[2] & c16m_en;
 
     cpu FDC_6504(
         .clk(clk_sys), // Clock is clk_sys
-        .phi(FDC_counter_clock_enables_rising[2] & c16m_en), // And we use FDC_counter[2] as the clock enable
+        .phi(fdc_phi),
         .reset(~_RESET), // Reset comes from systemwide _RESET
         .AB(MA_unlatched), // This core expects synchronous RAM, so we'll latch the RAM address
         .DI(FD_in), // Data input/output buses
@@ -174,14 +176,11 @@ module IO_board(
 
     // Forward the unlatched address, data, and R/W signals to the latched versions on the rising edge of the PHI2 clock (FDC_counter[2])
     // Use C16M to clock the FF, but FDC_counter[2] as a clock enable
-    logic [3:0] FDC_counter_clock_enables_rising;
     always_ff @(posedge clk_sys) begin
-        if (c16m_en) begin
-            if (FDC_counter_clock_enables_rising[2]) begin
-                MA <= MA_unlatched;
-                FD_out <= FD_out_unlatched;
-                RW_FDC <= ~_RW_FDC_unlatched;
-            end
+        if (fdc_phi) begin
+            MA <= MA_unlatched;
+            FD_out <= FD_out_unlatched;
+            RW_FDC <= ~_RW_FDC_unlatched;
         end
     end
 
@@ -242,17 +241,22 @@ module IO_board(
     // Luckily it's literally just PHI0 with a slight gate delay, so we can probably get away with just using PHI0
     // That's what we'll try, at least
 
-    // Now let's instantiate the I/O board ROM and hook it to the 6504
-    // We do this twice, once for the A8 ROM once for the 40 ROM, and use the IO_ROM_SEL signal to pick between them
+    // Read both ROMs on the edge that captures MA. Their data then matches
+    // MA throughout a stalled cycle, even if the Lisa temporarily owns RAM.
+    // ROM selection and output enables remain live between PHI2 edges.
     IOROM_2732 #(.ROM_file("IOROM_A8.mem")) IOROM_A8(
-        .A(MA[11:0]),
+        .clk_sys(clk_sys),
+        .read_en(fdc_phi),
+        .A(MA_unlatched[11:0]),
         ._OE(1'b0), // Always enabled
         ._CE(_IOROM_CE | IO_ROM_SEL), // Use A8 ROM when IO_ROM_SEL is low
         .D(ROM_out)
     );
 
     IOROM_2732 #(.ROM_file("IOROM_40.mem")) IOROM_40(
-        .A(MA[11:0]),
+        .clk_sys(clk_sys),
+        .read_en(fdc_phi),
+        .A(MA_unlatched[11:0]),
         ._OE(1'b0), // Always enabled
         ._CE(_IOROM_CE | ~IO_ROM_SEL), // Use 40 ROM when IO_ROM_SEL is high
         .D(ROM_out)
@@ -616,7 +620,7 @@ module IO_board(
     //   dbg_pc_6504 maps straight onto the asm listing (6504 ROM is at $1000+),
     //   so a PC parked at ~$1281 means it is stuck in exactly that spin loop.
     // Sampled at the 6504's own phi, where MA/RW_FDC/FD_in all correspond.
-    wire fdc_phi_dbg = FDC_counter_clock_enables_rising[2] & c16m_en;
+    wire fdc_phi_dbg = fdc_phi;
     wire q7l_rd_dbg  = fdc_phi_dbg && (MA[12:0] == 13'h40E) && RW_FDC;
     wire q6l_rd_dbg  = fdc_phi_dbg && (MA[12:0] == 13'h40C) && RW_FDC;
     // the 6504 writing its 524-byte sector buffer ($01F4..$03FF) -- resolves the
