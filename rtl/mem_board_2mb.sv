@@ -310,7 +310,9 @@ module mem_board_2mb(
         .A18(A18),
         .A19(A19),
         .A20(A20),
-        .MD(MD),
+        // The controller samples write data only during writes. Keep the
+        // readback mux on the parity bus out of the SDRAM write path.
+        .MD(MD_IN),
         .R_W(MREAD),
         ._CAS(_CAS_sdram),
         ._RAS(_RAS_sdram),
