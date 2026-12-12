@@ -353,9 +353,9 @@ module IO_board(
         end
     end*/
 
-    // So that all handles determining what gets forwarded to the RAM, but we still need to delay it to account for the setup time of the address and data lines
-    // We do this by simply registering the signal on the rising edge of the system clock
-    // We could probably get away with using the 16MHz clock here, but using the faster sysclk gives us more margin
+    // RA is already valid when processed CS falls. MA was captured at
+    // rising PHI2, and a Lisa grant at falling PHI2 precedes the muxed
+    // and processed strobes. The RAM prefetch uses this setup interval.
     always_ff @(posedge clk_sys) begin
         if (c16m_en) begin
             _FDC_RAM_CS_processed <= _FDC_RAM_CS_muxed;
@@ -378,6 +378,9 @@ module IO_board(
     // (which the testbench CANNOT catch -- it checks the buffer with the same
     // soff math the RTL uses); if it's garbage the bug is PSM_out -> 6504.
     wire [9:0] dbg_fdr_A;
+    logic [9:0] dbg_fdr_echo;
+    always_ff @(posedge clk_sys)
+        dbg_fdr_echo <= dbg_fdr_A;
     wire [3:0] dbg_fdr_Dlo, dbg_fdr_Dhi;
 
     IO_RAM_444C_3 low_FDC_RAM(
@@ -1870,7 +1873,7 @@ module IO_board(
         .instance_id ("LFDR"), .probe_width (32), .source_width (10),
         .source_initial_value ("0"), .enable_metastability ("NO")
     ) u_fdr_probe ( .source(dbg_fdr_A), .probe({
-        14'd0, dbg_fdr_A, dbg_fdr_Dhi, dbg_fdr_Dlo
+        14'd0, dbg_fdr_echo, dbg_fdr_Dhi, dbg_fdr_Dlo
     }), .source_clk(clk_sys), .source_ena(1'b1) );
     // L654: the 6504 itself. [63:48]=PC (last ROM fetch; maps onto the asm
     // listing, ROM at $1000+) [47:32]=q7l data-register read count
