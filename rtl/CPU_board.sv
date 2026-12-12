@@ -672,9 +672,18 @@ module CPU_board(
     logic stk_flag;
     // Assert the flag if this is a stack segment and we're in the SLR; _STK means something completely unrelated if we're in the SOR
     assign stk_flag = !_STK & !B_L;
-    // Take the low 8 bits of the SOR output and sum with UA9-16, plus the stk_flag if set, forming unlatched phys addr A9-A16
-    // If we're instead set to the SLR, then the output is meaningless and we only care about carry, which gets put in ACCK
-    assign {ACCK, MMU_adder_out[7:0]} = TD[7:0] + UA[16:9] + stk_flag;
+    // Compute the limit carry in two parallel four-bit groups. A group
+    // generates a carry if its sum exceeds 15, and propagates one if its
+    // sum equals 15. CAS and IOCY can use ACCK without waiting for the sum.
+    wire [7:0] page_offset = UA[16:9];
+    wire [7:0] page_propagate = TD[7:0] ^ page_offset;
+    wire page_carry_low = (TD[3:0] > ~page_offset[3:0])
+                        | ((&page_propagate[3:0]) & stk_flag);
+    assign ACCK = (TD[7:4] > ~page_offset[7:4])
+                | ((&page_propagate[7:4]) & page_carry_low);
+
+    // The SOR sum forms the unlatched physical address A9-A16.
+    assign MMU_adder_out[7:0] = TD[7:0] + page_offset + stk_flag;
     // Now take the high 4 bits of the SOR output and add the carry bit, forming unlatched phys addr A17-A20
     // If we're in the SLR where the high 4 bits are control flags, then this entire operation is completely meaningless
     assign MMU_adder_out[11:8] = TD[11:8] + ACCK;
