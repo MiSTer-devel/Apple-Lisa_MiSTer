@@ -45,7 +45,8 @@ module top(
         output logic _UDS_SRAM,
         output logic _LDS_SRAM,
         output logic [20:1] A_SRAM,
-        inout logic [15:0] D_SRAM,
+        input logic [15:0] DIN_SRAM,
+        output logic [15:0] DOUT_SRAM,
         // RAM-size-inhibited RAS/CAS for the deterministic SDRAM controller.
         output logic _RAS_SRAM,
         output logic _CAS_SRAM,
@@ -210,6 +211,7 @@ module top(
     logic _BG;
     logic [15:0] BD;
     logic [15:0] BD_CPU;
+    wire [7:0] BD_write;
     logic BD_OE_CPU;
     logic [15:0] BD_IO;
     logic BD_OE_IO;
@@ -530,6 +532,7 @@ module top(
         ._BR(_BR),
         ._BG(_BG),
         .BD_in(BD),
+        .BD_write(BD_write),
         .BD_out(BD_CPU),
         .BD_OE(BD_OE_CPU),
         .A_OUT(A),
@@ -1109,6 +1112,7 @@ module top(
         ._BG0(_BG0),
         ._BG(_BG),
         .BD_in(BD),
+        .BD_write(BD_write),
         .BD_out(BD_IO),
         .BD_OE(BD_OE_IO),
         .A(A),
@@ -1180,24 +1184,10 @@ module top(
         .spoof_88(GPIO[0])
     );
 
-    logic [15:0] DIN_SRAM;
-    logic [15:0] DOUT_SRAM;
-    logic SRAM_BUS_DIR;
-    generate
-        for (i = 0; i < 16; i++) begin: sram_d_gen
-            assign D_SRAM[i] = ~SRAM_BUS_DIR ? DOUT_SRAM[i] : 1'bZ;
-            assign DIN_SRAM[i] = D_SRAM[i];
-        end
-    endgenerate
-
     // (Removed the 128-deep LTRC dot-trace buffer — it did its job finding the
     //  BD tri-state bug and was too large to keep in the device.)
 
-    `ifdef SIMULATION
-        // In simulation, mem_board_2mb uses an internal RAM model in SDRAM_Controller_Flat.
-    `else
-        // On hardware, mem_board_2mb drives the external SRAM chip.
-    `endif
+    // SDRAM_Controller_Flat provides the internal RAM model in simulation.
         mem_board_2mb slot1(
             .RA(RA),
             .A16(A16),
@@ -1229,7 +1219,7 @@ module top(
             .A_SRAM(A_SRAM),
             .DIN_SRAM(DIN_SRAM),
             .DOUT_SRAM(DOUT_SRAM),
-            .SRAM_BUS_DIR(SRAM_BUS_DIR),
+            .SRAM_BUS_DIR(),
             ._RAS_SDRAM_out(_RAS_SRAM),
             ._CAS_SDRAM_out(_CAS_SRAM)
         );

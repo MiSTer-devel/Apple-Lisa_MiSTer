@@ -9,7 +9,6 @@ module emu
 );
 
     wire  [5:0] CONT_core;
-    wire [15:0] D_SRAM;
 
     assign ADC_BUS  = 'Z;
     assign USER_OUT = '1;
@@ -551,15 +550,12 @@ module emu
     // Deterministic, Lisa-cycle-locked SDRAM controller (rtl/sdram_lisa.sv):
     // ACTIVATE on _RAS (T0), READ/WRITE on _CAS (T2), auto-precharge, refresh in
     // idle. Read data is available within the memory cycle at every CPU speed
-    // (1x..4x). The core (top) exchanges RAM data over the tri-state D_SRAM: it
-    // drives write data during writes (SRAM_BUS_DIR=0 inside top) and samples
-    // read data during reads. So drive D_SRAM with the controller's read data
-    // while a read is in progress (_OE_SRAM low), and feed write data from it.
+    // (1x..4x). Keep controller read and write data on separate buses.
     wire [15:0] sdram_dout;
+    wire [15:0] sdram_din;
     wire        sdram_we  = _OE_SRAM;    // _OE_SRAM = ~R_W ; 1 = write cycle
     wire        sdram_wrl = ~_LDS_SRAM;  // low byte written (during a write)
     wire        sdram_wrh = ~_UDS_SRAM;  // high byte written
-    assign D_SRAM = _OE_SRAM ? 16'bZ : sdram_dout;
 
     // Deterministic SDRAM controller instance (replaces the async req/ack bridge
     // + Sorgelig arbiter). It phase-locks to the Lisa memory cycle so read data
@@ -590,7 +586,7 @@ module emu
         .we(sdram_we),
         .wrl(sdram_wrl),
         .wrh(sdram_wrh),
-        .din(D_SRAM),
+        .din(sdram_din),
         .dout(sdram_dout),
         .rd_dly(2'b00),                 // proven-correct read capture
         .refresh_cnt(sdram_refresh_cnt),
@@ -852,7 +848,8 @@ module emu
         ._UDS_SRAM(_UDS_SRAM),
         ._LDS_SRAM(_LDS_SRAM),
         .A_SRAM(A_SRAM),
-        .D_SRAM(D_SRAM),
+        .DIN_SRAM(sdram_dout),
+        .DOUT_SRAM(sdram_din),
         ._RAS_SRAM(_RAS_SRAM),
         ._CAS_SRAM(_CAS_SRAM),
 

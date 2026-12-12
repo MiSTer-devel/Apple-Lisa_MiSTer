@@ -102,3 +102,4 @@ dse*.qsf
 dse*.qpf
 *.dse
 /local
+HANDOFF.md

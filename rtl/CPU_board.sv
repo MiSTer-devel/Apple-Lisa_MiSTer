@@ -45,6 +45,7 @@ module CPU_board(
     output logic _BG, // check if open-collector, not sure
     input logic [15:0] BD_in, // bidirectional tri-state bus
     output logic [15:0] BD_out,
+    output wire [7:0] BD_write,
     output logic BD_OE,
     output wire [12:1] A_OUT, // tri-state address bus (tri-stated by BGACK)
     output logic _VMA,
@@ -133,32 +134,12 @@ module CPU_board(
         end
     end*/
 
-    tri [15:0] BD;
-    // For our data bus mux in top.sv, we pass BD through to the output all the time
-    assign BD_out = BD;
-    // And only feed the muxed BD value through to our internal BD_in when the CPU board isn't driving BD
-    assign BD = (BD_OE) ? 16'bz : BD_in;
-
     logic _DBON;
-    // And now we can do the transceiver logic
-    // First, we pass BD through to MD if we're doing a write and _MDEN is asserted, else high-z
-    assign MD_OUT = (~READ & ~_MDEN) ? BD : 16'b0;
-    //assign MD = (~READ & ~_MDEN) ? BD : 16'bz;
-    // We can also go the other way, passing MD through to BD, if we're doing a read and _MDEN is asserted, else high-z
-    // We need an output enable signal too, for the external BD mux in top.sv
-    // That's because the BD signal is driven by multiple sources (CPU, I/O, etc.) and the synthesizer won't let us do our normal tri-state trick
-    assign BD = (READ & ~_MDEN) ? MD_IN : 16'bz;
-    // BD_OE was a tri0 net with four `cond ? 1'b1 : 1'bz` drivers. Quartus
-    // resolves internal 'z as '1' (unlike Vivado), which made the net a
-    // CONSTANT 1 — so top's BD mux always selected the CPU board and the CPU
-    // could never read the I/O board (boot ROM error 50, COPS VIA). Replaced
-    // with an explicit OR of the four original drive conditions (the _RMEA /
-    // _RBES terms live further down; assign is at the end of the module).
-    //assign BD = (READ & ~_MDEN) ? MD : 16'bz;
-    // BD can also be set to UD if we're doing a write and _DBON is asserted, else high-z
-    assign BD = (~READ & ~_DBON) ? UD_CPU_out : 16'bz;
-    // And finally, UD can take on the value of BD if we're doing a read and _DBON is asserted, else high-z
-    assign UD_CPU_in = (READ & ~_DBON) ? BD : 16'bz;
+    // BD_in is the resolved system bus from top. Only local drivers feed
+    // BD_out so the system bus mux cannot feed its own output back.
+    wire bd_drive_memory = READ & ~_MDEN;
+    wire bd_drive_cpu = ~READ & ~_DBON;
+    assign UD_CPU_in = (READ & ~_DBON) ? BD_in : 16'bz;
 
     // The interrupt priority level that gets fed to the CPU
     logic [2:0] _IPL;
@@ -370,10 +351,6 @@ module CPU_board(
         mea_latch_we_prev <= mea_latch_we;
         end
     end
-    // Put the latched data on the bus if the CPU wants to read the latch, otherwise tri-state it
-    assign BD = _RMEA ? 16'bz : mea_latch;
-
-
     // There's another address-related latch to do though
     // It's the DMA latch, which holds the top 8 bits (13-20) of the desired address when a peripheral is doing a DMA transfer
     // It's basically exactly the same as the MEA latch above, just with different signal names and widths
@@ -386,7 +363,7 @@ module CPU_board(
     always_ff @(posedge clk_sys) begin
         if (dotck_en) begin
         if (_LDMA && !_LDMA_prev) begin
-            dma_latch <= BD[12:5];
+            dma_latch <= BD_in[12:5];
         end
         _LDMA_prev <= _LDMA;
         end
@@ -491,7 +468,7 @@ module CPU_board(
         end
     end
     // Now put all the values onto the data bus if requested
-    // They should be output if selected by _RBES (read bus error status) and be high-z otherwise
+    // They should be output if selected by _RBES (read bus error status)
     // A small tweak here from the original Lisa: the high byte of the register on the original board wasn't connected to anything
     // But here, I've made it a "LisaFPGA identity register" so software that's curious about whether it's running on a real Lisa or an FPGA can check
     // The high 3 bits of the high byte are 110 to identify it as an FPGA
@@ -499,7 +476,7 @@ module CPU_board(
     // The next bit is 1 if the board is a LisaFPGA Desktop board, and 0 if it's a LisaFPGA Motherboard Replacement
     // The low 2 bits are the current state of the speed selection switches, so software can know how fast it's running
     logic _RBES;
-    assign BD = _RBES ? 16'bz : {LisaFPGA_ID, 1'b0, 1'b0, LisaFPGA_Desktop, SPEED_SEL, 1'b0, INVID, _CSYNC, VID, _BUST_latched, _VTIR, _HDER_latched, _SFER_latched};
+    wire [15:0] bus_error_status = {LisaFPGA_ID, 1'b0, 1'b0, LisaFPGA_Desktop, SPEED_SEL, 1'b0, INVID, _CSYNC, VID, _BUST_latched, _VTIR, _HDER_latched, _SFER_latched};
     // There are two more signals that are generated as by-products of the latch
     // One is _HPIR (high-priority interrupt), which fires if we get an NMI or either a hard or soft memory error
     // As with _IOIR_internal a few lines ago, we need to synchronize both _NMI and HDER/SFER to DOTCK before we combine them to form HPIR
@@ -1192,9 +1169,16 @@ module CPU_board(
     // And the other READ case should be pretty obvious
     assign MREAD = ~CPUC1 | READ;
 
-    // Explicit OR of the four original BD_OE drive conditions (see the note at
-    // the old tri0 BD_OE_int declaration near the top of the module).
-    assign BD_OE = (READ & ~_MDEN) | (~READ & ~_DBON) | ~_RMEA | ~_RBES;
+    wire [15:0] bd_local_write = (bd_drive_cpu ? UD_CPU_out : 16'b0)
+                               | (!_RMEA ? mea_latch : 16'b0)
+                               | (!_RBES ? bus_error_status : 16'b0);
+    // Only the CPU board drives BD on writes. Feed those same sources to
+    // memory directly so readback never traverses the SDRAM write path.
+    assign BD_write = bd_local_write[7:0];
+    assign MD_OUT = (~READ & ~_MDEN) ? bd_local_write : 16'b0;
+    assign BD_OE = bd_drive_memory | bd_drive_cpu | ~_RMEA | ~_RBES;
+    assign BD_out = (bd_drive_memory ? MD_IN : 16'b0)
+                  | bd_local_write;
 
     // And now for the last thing on our list: the video circuitry
     // First, we need to make a counter that counts through all the addresses of the video state machine ROM

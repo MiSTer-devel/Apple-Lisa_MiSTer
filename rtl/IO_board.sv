@@ -43,6 +43,7 @@ module IO_board(
     output logic _BG0,
     input logic _BG,
     input logic [15:0] BD_in,
+    input wire [7:0] BD_write,
     output logic [15:0] BD_out,
     output logic BD_OE,
     input wire [12:1] A,
@@ -401,14 +402,7 @@ module IO_board(
         .dbg_D(dbg_fdr_Dhi)
     );
 
-    // As I said, the RAM is shared with the 68K, so let's make its contents available to the 68K on the systemwide BD bus
-    // If the 68K is reading from the RAM, then put its contents on BD, else set BD to high-z so other stuff can use it
-    // As with some other signals, BD can be driven by multiple modules (I/O, CPU, and expansion cards), so we have to mux it in top.sv
-    // So we have to make BD_out and BD_OE signals here that go to top.sv
-    // We use a tri-state OE internally to make it easier to set the OE everywhere, and then we forward it to the standard logic output
-    // We'll drive BD_out later when we drive it from IO_D as well
-    // Same Quartus 'z-as-1 tri0 hazard as CPU_board's BD_OE (see note there):
-    // replaced the two z-drivers with an explicit OR.
+    // Enable this board's BD output for a 68K read of the FDC RAM or a peripheral.
     assign BD_OE = (~FDC_RAM_addr_select & READ) | (A[12] & ~_INTIO & READ);
 
     // Thanks to a lack of tri-state logic, we have to do some multiplexing on the RAM, which is what RD_in is for
@@ -1073,8 +1067,9 @@ module IO_board(
     logic END_9512;
     logic C2M;
 
-    // I/O board-wide 8-bit data bus
-    tri [7:0] IO_D;
+    // Bypass memory readback for peripheral writes. Read data returns through
+    // BD_out separately, so the peripheral read mux cannot feed itself.
+    wire [7:0] IO_D = (A[12] & ~_INTIO & ~READ) ? BD_write : 8'b0;
     logic [7:0] D_out_9512;
 
     // Now instantiate our dummy 9512 itself
@@ -1093,9 +1088,6 @@ module IO_board(
         ._PAUSE(_PAUSE_9512)
     );
 
-
-    // We put the 9512's output on the I/O board data bus whenever it's selected and being read from
-    assign IO_D = (~_9512_RD & ~_SEL9512) ? D_out_9512 : 8'bz;
 
     // Now we'll move onto the 8530 SCC
     // Originally I was using a real external SCC as no good cores existed
@@ -1117,7 +1109,7 @@ module IO_board(
     // We use another yet-to-be-made signal, _RSIO, for this, and do the same XOR with reset as before to see if we should be reading
     // In addition to the CS check, of course
     logic _RSIO;
-    assign IO_D = (~(~_RESET_SYSTEM ^ _RSIO) & CS_SCC) ? D_out_SCC : 8'bz;
+    wire scc_drive_read = ~(~_RESET_SYSTEM ^ _RSIO) & CS_SCC;
 
     logic _PSI;
     // The _PSI signal goes to the DCDB pin on the SCC, which is an input, and also goes to form part of the system NMI signal
@@ -1153,7 +1145,7 @@ module IO_board(
         .d_c(A[2]), // And data/control select is A[2]
         .data_in(IO_D), // Data bus input/output from IO_D
         .data_out(D_out_SCC),
-        .data_oe(), // We don't need to use the data output enable since we're doing it with tri-state logic on IO_D
+        .data_oe(), // The read mux uses the board's SCC read select.
         .int_n(_RSIR), // The SCC's interrupt line
         .intack_n(1'b1), // We don't use the SCC's interupt acknowledge functionality, so just tie it high (inactive)
         // Now wire up the Serial A port
@@ -1265,7 +1257,6 @@ module IO_board(
     );
 
     // Only put the VIA's output data on the global I/O board data bus when it's being selected and read from
-    assign IO_D = (CS_PP_VIA & READ) ? D_out_PP_VIA : 8'bz;
 
     // Hook the SD bus to the ProFile bus; the SD input bus should always reflect the ProFile bus
     // So that's PD_in if we're reading from the ProFile, and PD_out if we're writing to it
@@ -2204,14 +2195,10 @@ module IO_board(
       end
     end
 
-    // Only put the VIA's output data on the global I/O board data bus when it's being selected and read from
-    assign IO_D = (CS_KBD_VIA & READ) ? D_out_KBD_VIA : 8'bz;
-
-    // And oh yeah, we also need to expose that I/O data bus to the BD bus when necessary
-    // That happens whenever A12 and _INTIO are both asserted, the direction (BD to IO_D or IO_D to BD) is determined by READ
-    // And do BD_out for the FDC as well
-    // Once again, BD is muxed in the top-level module, so we need an OE too
-    assign IO_D = (A[12] & ~_INTIO & ~READ) ? BD_in[7:0] : 8'bz;
+    wire [7:0] io_read_data = ((~_9512_RD & ~_SEL9512) ? D_out_9512 : 8'b0)
+                            | (scc_drive_read ? D_out_SCC : 8'b0)
+                            | ((CS_PP_VIA & READ) ? D_out_PP_VIA : 8'b0)
+                            | ((CS_KBD_VIA & READ) ? D_out_KBD_VIA : 8'b0);
 
     always_comb begin
         if (~FDC_RAM_addr_select && READ) begin
@@ -2219,7 +2206,7 @@ module IO_board(
             BD_out = {8'b0, FD_in};
         end else if (A[12] & ~_INTIO & READ) begin
             // Otherwise, if the rest of the I/O board is selected and we're reading, feed BD_out from the I/O board data bus
-            BD_out = {8'b0, IO_D};
+            BD_out = {8'b0, io_read_data};
         end else begin
             // Else, just set BD to 0
             BD_out = 16'b0;

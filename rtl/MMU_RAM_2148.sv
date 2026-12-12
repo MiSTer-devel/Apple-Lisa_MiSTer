@@ -38,20 +38,28 @@ module MMU_RAM_2148(
     wire [9:0] reset_address = {6'b0, A_MMU[3], 1'b0, A_MMU[1:0]};
     wire [9:0] address = reset_segment ? reset_address : A_MMU;
 
+    logic       write_pending = 1'b0;
+    logic [9:0] write_address;
+    logic [3:0] write_data;
+
+    // Register the write inputs before driving the high-fanout array decoder.
+    always_ff @(posedge clk) begin
+        write_pending <= !_CS & !_WE;
+        write_address <= address;
+        write_data <= D_in;
+
+        if (write_pending) begin
+            RAM_array[write_address] <= write_data;
+        end
+    end
+
+    // Forward the pending write to an immediate read of the same address.
+    // Reads remain asynchronous, with pull-ups while deselected or writing.
     // Select the eight possible reset locations separately so reset only
     // gates the result, not every level of the 1024-entry read mux.
     wire [3:0] array_data = reset_segment ? RAM_array[reset_address] : RAM_array[A_MMU];
-
-    // If the chip is selected and it's not a write, then forward the data on to the output, else set it to all 1's
-    // Really we should set it to high-z, but the Lisa expects a pull-up to 1's when the chip isn't selected
-    // And a tri1 signal doesn't work here on the actual hardware for some reason
-    assign D_out = (!_CS & _WE) ? array_data : 4'b1111;
-
-    always_ff @(posedge clk) begin
-        // If the chip is selected and it is a write, then read the 4 bits off the data bus and save them into the RAM array
-        if (!_CS & !_WE) begin
-            RAM_array[address] <= D_in;
-        end
-    end
+    wire [3:0] read_data = (write_pending && (write_address == address))
+                         ? write_data : array_data;
+    assign D_out = (!_CS & _WE) ? read_data : 4'b1111;
 
 endmodule
