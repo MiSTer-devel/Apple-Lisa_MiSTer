@@ -159,7 +159,8 @@ module fx68k(
 	input BRn, BGACKn,
 	input IPL0n, input IPL1n, input IPL2n,
 	input [15:0] iEdb, output [15:0] oEdb,
-	output [23:1] eab
+	output [23:1] eab,
+	output [23:17] next_segment
 	);
 	
 	// wire clock = Clks.clk;
@@ -359,7 +360,7 @@ module fx68k(
 
 	excUnit excUnit( .Clks, .Nanod, .Irdecod, .enT1, .enT2, .enT3, .enT4,
 		.Ird, .ftu, .iEdb, .pswS,
-		.prenEmpty, .au05z, .dcr4, .ze, .AblOut( Abl), .eab, .aob0, .Irc, .oEdb,
+		.prenEmpty, .au05z, .dcr4, .ze, .AblOut( Abl), .eab, .next_segment, .aob0, .Irc, .oEdb,
 		.alue, .ccr);
 
 	nDecoder3 nDecoder( .Clks, .Nanod, .Irdecod, .enT2, .enT4, .microLatch, .nanoLatch);
@@ -1164,7 +1165,8 @@ module excUnit( input s_clks Clks,
 	output [15:0] AblOut,
 	output logic [15:0] Irc,
 	output logic [15:0] oEdb,
-	output logic [23:1] eab);
+	output logic [23:1] eab,
+	output [23:17] next_segment);
 
 localparam REG_USP = 15;
 localparam REG_SSP = 16;
@@ -1457,19 +1459,25 @@ localparam REG_DT = 17;
 			
 	wire au2Aob = Nanod.au2Aob | (Nanod.au2Db & Nanod.db2Aob);
 	
-	always_ff @( posedge Clks.clk) begin
-		// UNIQUE IF !
-		
-		if( enT1 & au2Aob)		// From AU we do can on T1
-			aob <= auReg;
-		else if( enT2) begin
-			if( Nanod.db2Aob)
-				aob <= { preDbh, ~dblIdle ? preDbl : preDbd};
-			else if( Nanod.ab2Aob)
-				aob <= { preAbh, ~ablIdle ? preAbl : preAbd};
+	/* The Lisa MMU reads its segment banks on the same edge that
+	   loads AOB. Share the mux so both also hold on idle cycles. */
+	logic [31:0] aob_next;
+	always_comb begin
+		aob_next = aob;
+		if (enT1 & au2Aob)
+			aob_next = auReg;
+		else if (enT2) begin
+			if (Nanod.db2Aob)
+				aob_next = {preDbh, ~dblIdle ? preDbl : preDbd};
+			else if (Nanod.ab2Aob)
+				aob_next = {preAbh, ~ablIdle ? preAbl : preAbd};
 		end
 	end
 
+	always_ff @(posedge Clks.clk)
+		aob <= aob_next;
+
+	assign next_segment = aob_next[23:17];
 	assign eab = aob[23:1];
 	assign aob0 = aob[0];
 				
@@ -2701,7 +2709,7 @@ module fx68kTop( input clk32,
 		.E, .VMAn,	
 		.FC0, .FC1, .FC2,
 		.BGn,
-		.oRESETn, .oHALTEDn, .eab);
+		.oRESETn, .oHALTEDn, .eab, .next_segment());
 
 endmodule
 `endif

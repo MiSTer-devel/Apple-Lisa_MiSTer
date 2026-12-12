@@ -602,11 +602,16 @@ module CPU_board(
     // Note that the RAM outputs never go high-z; instead they go to 1's when not selected
     // This simulates the pull-up resistors on the original board
     // For some reason, setting MMU_RAM_out to tri1 doesn't work, so we have to do it that way instead
-    // Keep reset off the high-fanout segment inputs of the asynchronous read mux.
+    // The CPU loads UA_CPU on the same edge the RAM reads its next row.
+    // Keep the segment pins in the same order for both reads and writes.
+    wire [23:17] next_segment;
+    wire [6:0] mmu_row = {next_segment[19:17], next_segment[21],
+                          next_segment[22], next_segment[23], next_segment[20]};
     wire [9:0] mmu_index = {UA_CPU[19:17], UA_CPU[21], UA_CPU[22], UA_CPU[23],
                             MS2, UA_CPU[20], B_L, MS1};
     MMU_RAM_2148 low_MMU_RAM(
         .clk(clk_sys),
+        .next_row(mmu_row),
         .A_MMU(mmu_index),
         .reset_segment(!_RESET),
         ._CS(1'b0),
@@ -616,6 +621,7 @@ module CPU_board(
     );
     MMU_RAM_2148 mid_MMU_RAM(
         .clk(clk_sys),
+        .next_row(mmu_row),
         .A_MMU(mmu_index),
         .reset_segment(!_RESET),
         ._CS(1'b0),
@@ -625,6 +631,7 @@ module CPU_board(
     );
     MMU_RAM_2148 high_MMU_RAM(
         .clk(clk_sys),
+        .next_row(mmu_row),
         .A_MMU(mmu_index),
         .reset_segment(!_RESET),
         ._CS(_MMU_highreg_CS),
@@ -1411,7 +1418,8 @@ module CPU_board(
         .IPL2n(_IPL[2]), // in
         .iEdb(UD_CPU_in), // in
         .oEdb(UD_CPU_out),
-        .eab(UA_CPU)
+        .eab(UA_CPU),
+        .next_segment(next_segment)
     );
 
     // DEBUG (bring-up ISSP "LCPU", remove for release): capture the last
