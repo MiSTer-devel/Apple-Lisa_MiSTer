@@ -6,8 +6,8 @@
 // P6A/LS323 GCR state machine already live in rtl/IO_board.sv; this module is
 // the *drive* that a real Sony would be: it answers the addressable drive
 // status/control registers, tracks head position, spins a tachometer, and
-// streams an on-the-fly 6-and-2 GCR read bitstream from a DiskCopy-4.2 image on
-// the SD card.
+// streams an on-the-fly 6-and-2 GCR read bitstream from a raw or DiskCopy 4.2
+// image on the SD card.
 //
 // Ported/adapted from MacPlus_MiSTer/rtl/floppy.v + floppy_track_encoder.v
 // (refs/MacPlus_MiSTer). Key differences from the Mac reference:
@@ -96,6 +96,8 @@ module sony_drive #(
     reg        tach_q;      // TACH kept separate (driven by its own always block)
     reg        disk_in = 1'b0;  // disk-in-place latch (survives CPU reset; see below)
     reg        wprot   = 1'b1;  // write-protect latch (default protected until a mount says otherwise)
+    reg        image_dc42 = 1'b0;
+    reg        image_tags = 1'b0;
 
     localparam DIRTN   = 4'd0;  // R/W step direction (0=toward 79, 1=toward 0)
     localparam CSTIN   = 4'd1;  // R disk-in-place (1 = no disk)
@@ -135,27 +137,32 @@ module sony_drive #(
     // `reset` repeatedly during boot). Gating it on `reset` made the drive report
     // "no disk" after the first boot reset. Cleared only by an eject.
     wire eject_wr = sel && lstrb_edge && (waddr == EJECT[2:0]) && wca2;
-    // img_mounted pulses for BOTH mount and unmount, but hps_io delivers
-    // img_size in a LATER SPI transaction ('h1c mount pulse, then 'h1d size),
-    // so img_size is stale during the pulse. Latch the event and evaluate
-    // img_size ~0.8ms later, when it is valid.
-    reg [16:0] mnt_dly = 17'd0;
+    // MiSTer Main sends size before the slot's mount notice. Latch both
+    // format and write protection there, since the inputs are shared.
+    localparam [63:0] RAW_SIZE = 64'd409600;
+    localparam [63:0] DC42_SIZE = RAW_SIZE + {32'd0, DC42_DATA_BASE};
+    localparam [63:0] DC42_TAGGED_SIZE = {32'd0, DC42_TAG_BASE} + 64'd9600;
     // mount diagnostics for the LFLP probe
     reg        mnt_seen = 1'b0, eject_seen = 1'b0;
     reg [1:0]  mnt_cnt  = 2'd0;
     reg        img_mounted_d = 1'b0;
     wire       img_size_nz = (img_size != 64'd0);
+    wire       mount_event = img_mounted && !img_mounted_d;
+    wire       media_change = mount_event || eject_wr;
+    wire       tagged_dc42 = (img_size == DC42_TAGGED_SIZE);
+    wire       dc42 = tagged_dc42 || (img_size == DC42_SIZE);
     always @(posedge clk_sys) begin
         img_mounted_d <= img_mounted;
-        if (img_mounted && !img_mounted_d) begin mnt_seen <= 1'b1; mnt_cnt <= mnt_cnt + 2'd1; end
         if (eject_wr) eject_seen <= 1'b1;
 
-        if (img_mounted)        mnt_dly <= 17'd1;
-        else if (mnt_dly != 0)  mnt_dly <= mnt_dly + 17'd1;
-        if (mnt_dly == 17'h1FFFF) begin
-            disk_in <= img_size_nz;
-            wprot   <= img_readonly;   // stable since the mount pulse
-        end else if (eject_wr)    disk_in <= 1'b0;
+        if (mount_event) begin
+            mnt_seen   <= 1'b1;
+            mnt_cnt    <= mnt_cnt + 2'd1;
+            disk_in    <= dc42 || (img_size == RAW_SIZE);
+            wprot      <= img_readonly;
+            image_dc42 <= dc42;
+            image_tags <= tagged_dc42;
+        end else if (eject_wr) disk_in <= 1'b0;
     end
 
     // ------------------------------------------------------------------
@@ -261,13 +268,16 @@ module sony_drive #(
     reg         enc_bsel_r;
     reg  [15:0] rd_word;
     reg         rd_sel;
+    reg         zero_tag_r, zero_tag;
     always @(posedge clk_sys) begin
         enc_word_r <= enc_word;
         enc_bsel_r <= enc_bytesel;
+        zero_tag_r <= enc_istag && !image_tags;
         rd_word    <= trackbuf[enc_word_r];
         rd_sel     <= enc_bsel_r;
+        zero_tag   <= zero_tag_r;
     end
-    wire [7:0] enc_idata = rd_sel ? rd_word[15:8] : rd_word[7:0];
+    wire [7:0] enc_idata = zero_tag ? 8'd0 : (rd_sel ? rd_word[15:8] : rd_word[7:0]);
 
     // ------------------------------------------------------------------
     // Per-zone running sector total (soff) and sectors-per-track (spt) for the
@@ -295,7 +305,7 @@ module sony_drive #(
         (tt8+10'd160);
 
     // ------------------------------------------------------------------
-    // SD track-load engine. Two jobs per (re)load: DATA then TAGS. Each job
+    // SD track-load engine. Load DATA, then TAGS when the image has them. Each job
     // copies `wcount` 16-bit words starting at image word `src_wbase` into the
     // track buffer at word `dst_wbase`, streaming whole SD blocks and skipping
     // the leading partial-block words. Handles the DC42 84-byte header (data at
@@ -305,11 +315,9 @@ module sony_drive #(
     //                                 TAGS sector s -> [3072 + s*6 .. +5] (12 B)
     // ------------------------------------------------------------------
     localparam [11:0] TAG_WBASE = 12'd3072;             // tag region base word
-    localparam [19:0] DC42_DATA_WORD = 20'd42;          // 84 / 2
-    localparam [19:0] DC42_TAG_WORD  = 20'd204842;      // 409684 / 2
-
-    wire [19:0] data_src = DC42_DATA_WORD + {2'd0, soff, 8'd0};              // 42 + soff*256
-    wire [19:0] tag_src  = DC42_TAG_WORD  + {6'd0, soff, 2'b00} + {7'd0, soff, 1'b0}; // +soff*6
+    wire [9:0] data_offset = image_dc42 ? DC42_DATA_BASE[9:0] : 10'd0;
+    wire [19:0] data_src = {11'd0, data_offset[9:1]} + {2'd0, soff, 8'd0};
+    wire [19:0] tag_src  = DC42_TAG_BASE[20:1] + {6'd0, soff, 2'b00} + {7'd0, soff, 1'b0};
     wire [11:0] data_cnt = {spt, 8'd0};                            // spt*256 data words
     wire [11:0] tag_cnt  = {6'd0, spt, 2'b00} + {7'd0, spt, 1'b0}; // spt*6 tag words
 
@@ -343,13 +351,10 @@ module sony_drive #(
         if (sd_ack)             sdack_ever <= 1'b1;
     end
 
-    // ---- W4: dirty-sector writeback to the DC42 image -----------------
-    // A written sector is not block-aligned in the file (84-byte header), so
-    // each flush is a read-modify-write: fetch the file block into a byte
-    // cache, patch the bytes belonging to the sector from the track buffer,
-    // and write the block back. Jobs per sector: data block s_abs (bytes
-    // 84..511 = data 0..427), block s_abs+1 (0..83 = data 428..511), and the
-    // 12 tag bytes (1 or 2 blocks in the tag area at byte 409684).
+    // ---- W4: dirty-sector writeback -----------------------------------
+    // Raw sectors fill one whole file block. DC42 sectors span two blocks
+    // after the header, with optional tags in a separate region. Read the
+    // existing file block only when patching a portion of it.
     reg [7:0] wb_even [0:255];
     reg [7:0] wb_odd  [0:255];
     reg [7:0] wb_evq, wb_odq;
@@ -373,13 +378,13 @@ module sony_drive #(
     reg  [7:0] fb_flushed = 8'd0;              // sectors flushed (probe)
 
     wire [9:0]  fb_sabs    = soff + {6'd0, fb_sector};
-    wire [19:0] fb_tagaddr = 20'd409684 + {7'd0, fb_sabs, 3'b000}
+    wire [19:0] fb_tagaddr = DC42_TAG_BASE[19:0] + {7'd0, fb_sabs, 3'b000}
                                         + {8'd0, fb_sabs, 2'b00};   // +s_abs*12
     wire [3:0]  fb_pick =
         wr_dirty[0]?4'd0 : wr_dirty[1]?4'd1 : wr_dirty[2]?4'd2 : wr_dirty[3]?4'd3 :
         wr_dirty[4]?4'd4 : wr_dirty[5]?4'd5 : wr_dirty[6]?4'd6 : wr_dirty[7]?4'd7 :
         wr_dirty[8]?4'd8 : wr_dirty[9]?4'd9 : wr_dirty[10]?4'd10 : 4'd11;
-    wire fb_ok = (wr_dirty != 12'd0) && (wr_settle == 20'd0) && !wr_active
+    wire fb_ok = (wr_dirty != 12'd0) && !fb_clr_stb && (wr_settle == 20'd0) && !wr_active
                  && disk_in && !wprot;
 
     always @(posedge clk_sys) begin
@@ -387,7 +392,7 @@ module sony_drive #(
         load_we    <= 1'b0;
         fb_clr_stb <= 1'b0;
 
-        if (reset) begin
+        if (reset || media_change) begin
             ld_state     <= LD_IDLE;
             sd_rd        <= 1'b0;
             sd_wr        <= 1'b0;
@@ -397,14 +402,15 @@ module sony_drive #(
         end else begin
             case (ld_state)
                 LD_IDLE: begin
-                    if (need_load) begin
-                        ld_track <= driveTrack;   // latch the track for this load
-                        job      <= 1'b0;
-                        ld_state <= LD_SETUP;
-                    end else if (fb_ok) begin
+                    // Finish writing the cached track before replacing it.
+                    if (fb_ok) begin
                         fb_sector <= fb_pick;
                         fb_job    <= 3'd0;
                         ld_state  <= FB_SETUP;
+                    end else if (need_load && wr_dirty == 12'd0) begin
+                        ld_track <= driveTrack;   // latch the track for this load
+                        job      <= 1'b0;
+                        ld_state <= LD_SETUP;
                     end
                 end
 
@@ -413,14 +419,15 @@ module sony_drive #(
                     case (fb_job)
                     3'd0: begin
                         fb_lba <= {10'd0, fb_sabs};             // data block s_abs
-                        fb_lo  <= 10'd84;  fb_hi <= 10'd512;
+                        fb_lo  <= data_offset;  fb_hi <= 10'd512;
                         fb_soff_cur <= 10'd0;  fb_istag <= 1'b0;
-                        ld_state <= FB_RDREQ;
+                        fb_i <= 10'd0;
+                        ld_state <= image_dc42 ? FB_RDREQ : FB_PATCH;
                     end
                     3'd1: begin
                         fb_lba <= {10'd0, fb_sabs} + 20'd1;     // data spill block
-                        fb_lo  <= 10'd0;   fb_hi <= 10'd84;
-                        fb_soff_cur <= 10'd428; fb_istag <= 1'b0;
+                        fb_lo  <= 10'd0;   fb_hi <= data_offset;
+                        fb_soff_cur <= 10'd512 - data_offset; fb_istag <= 1'b0;
                         ld_state <= FB_RDREQ;
                     end
                     3'd2: begin
@@ -512,7 +519,10 @@ module sony_drive #(
                 FB_WRSTR: begin
                     if (sd_ack_d && !sd_ack) begin
                         sd_wr    <= 1'b0;
-                        fb_job   <= fb_job + 3'd1;
+                        // Job 4 finishes the sector. Raw has one block,
+                        // and tagless DC42 finishes after the data spill.
+                        fb_job   <= ((!image_dc42 && fb_job == 3'd0) ||
+                                     (!image_tags && fb_job == 3'd1)) ? 3'd4 : fb_job + 3'd1;
                         ld_state <= FB_SETUP;
                     end
                 end
@@ -553,10 +563,10 @@ module sony_drive #(
 
                 LD_BLKDONE: begin
                     if (words_written >= wcount) begin
-                        if (job == 1'b0) begin      // data done -> load tags
+                        if (job == 1'b0 && image_tags) begin
                             job      <= 1'b1;
                             ld_state <= LD_SETUP;
-                        end else begin              // tags done -> finished
+                        end else begin
                             loaded_track <= ld_track;
                             ld_state     <= LD_IDLE;
                         end
@@ -760,6 +770,8 @@ module sony_drive #(
         ? (12'd3072 + {6'd0, wr_sector, 2'b00} + {7'd0, wr_sector, 1'b0} + {9'd0, wr_bytecnt[3:1]})
         : ({wr_sector, 8'd0} + {4'd0, wr_doff[8:1]});
     wire       wr_bsel   = wr_istag ? wr_bytecnt[0] : wr_doff[0];
+    wire       wr_buffer_ready = disk_present && !wprot && ld_state == LD_IDLE &&
+                                 loaded_track == driveTrack && wr_sector < spt;
 
     always @(posedge clk_sys) begin
         wrd_d <= WRD;
@@ -898,19 +910,29 @@ module sony_drive #(
                 if (wr_bytecnt < 10'd524) begin
                     if (!wr_bsel) begin
                         wr_lowbyte <= b;
-                    end else if (loaded_track == driveTrack && ld_state == LD_IDLE) begin
+                    end else if (wr_buffer_ready && (!wr_istag || image_tags)) begin
                         wrw_widx  <= wr_word;
                         wrw_wdata <= {b, wr_lowbyte};
                         wrw_we    <= 1'b1;
                     end
                     wr_bytecnt <= wr_bytecnt + 10'd1;
-                    if (wr_bytecnt == 10'd523) begin   // sector complete
+                    if (wr_bytecnt == 10'd523 && wr_buffer_ready) begin
                         wr_commits <= wr_commits + 8'd1;
                         wr_dirty[wr_sector] <= 1'b1;
                     end
                 end
             end
             wr_emit <= wr_emit - 2'd1;
+        end
+
+        if (reset || media_change) begin
+            wr_dirty <= 12'd0;
+            wr_settle <= 20'd0;
+            wrw_we <= 1'b0;
+            wr_byte_stb <= 1'b0;
+            wr_emit <= 2'd0;
+            wps <= WPS_HUNT_D5;
+            wr_sh <= 8'd0;
         end
     end
 
