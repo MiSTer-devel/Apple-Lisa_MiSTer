@@ -21,6 +21,7 @@
 
 
 module IO_RAM_444C_3(
+    input logic clk_sys,
     input logic [9:0] A,
     input logic spoof_88,
     input logic _CS,
@@ -41,27 +42,23 @@ module IO_RAM_444C_3(
         logic [3:0] RAM_array [0:1023];
     `endif
 
-    // DEBUG (ISSP "LFDR", remove for release): JTAG dump read port.
-    assign dbg_D = RAM_array[dbg_A];
-
+    // CS and the bus mux can change on the same clk_sys edge. Use the
+    // selected bus values for the first cycle, then retain the read result
+    // or commit the write at the end of that cycle. Held CS never retriggers.
+    logic cs_prev;
     logic [3:0] D_out_int;
-    assign D_out = (!_CS && R_W) ? D_out_int : 4'bz;
+    wire select_start = cs_prev && !_CS;
+    wire [3:0] read_data = (A == 10'h018 && spoof_88) ? 4'h8 : RAM_array[A];
 
-    always_ff @(negedge _CS) begin
-        // If the chip is selected and it's a read, then forward the data on to the output
-        if (R_W) begin
-            // If we're trying to access address 0x018 (FCC030), and spoof88 is set, then return 0x8 instead of the actual contents
-            // This way, we can trick the Lisa into thinking this is a 2/10 by returning ROM revision 88 instead of A8 if the user wants
-            if (A == 10'h018 && spoof_88) begin
-                D_out_int <= 4'h8;
-            end else begin
-                // Otherwise, just return the actual contents of the RAM at the specified address
-                D_out_int <= RAM_array[A];
-            end
-        // If the chip is selected and it's a write, then grab the 4 bits off the bus and write them to RAM
-        end else begin
-            RAM_array[A] <= D_in;
-            D_out_int <= 4'h0; // Just to get everything off the bus and be safe
+    assign D_out = (!_CS && R_W) ? (select_start ? read_data : D_out_int) : 4'bz;
+    assign dbg_D = (select_start && !R_W && dbg_A == A) ? D_in : RAM_array[dbg_A];
+
+    always_ff @(posedge clk_sys) begin
+        cs_prev <= _CS;
+        if (select_start) begin
+            D_out_int <= R_W ? read_data : 4'h0;
+            if (!R_W)
+                RAM_array[A] <= D_in;
         end
     end
 

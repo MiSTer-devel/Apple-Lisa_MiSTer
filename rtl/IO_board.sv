@@ -381,6 +381,7 @@ module IO_board(
     wire [3:0] dbg_fdr_Dlo, dbg_fdr_Dhi;
 
     IO_RAM_444C_3 low_FDC_RAM(
+        .clk_sys(clk_sys),
         .A(RA),
         .spoof_88(spoof_88), // Make the RAM always return ROM revision 88 if spoof_88 is set
         ._CS(_FDC_RAM_CS_processed),
@@ -392,6 +393,7 @@ module IO_board(
     );
 
     IO_RAM_444C_3 high_FDC_RAM(
+        .clk_sys(clk_sys),
         .A(RA),
         .spoof_88(spoof_88),
         ._CS(_FDC_RAM_CS_processed),

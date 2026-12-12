@@ -1070,49 +1070,19 @@ module CPU_board(
     // What about special I/O ops though? Well, the flop output gets ORed with SPIO, so that if we're doing a special I/O op, we also ack it
     logic _CDACK;
     logic CDACK_flop;
-    /*always_ff @(negedge _CAS, posedge _AS, negedge _DTACK) begin
-        // If AS is deasserted, clear the flop (async clear)
-        if (_AS) begin
-            CDACK_flop <= 1'b0;
-        end else begin
-            // Otherwise, if VIDEO is low (we're in a CPU cycle) or _DTACK is low, set the flop
-            if (!VIDEO | !_DTACK) begin
-                CDACK_flop <= 1'b1;
-            end
-        end
-    end*/
+    // CAS and DTACK are bus strobes, not clocks. Forward each falling edge
+    // immediately so the CPU sees the acknowledgement on the original cycle.
+    // Remember it until AS releases, even if the strobe has already ended.
+    logic cas_prev, dtack_prev;
+    logic cas_ack, dtack_ack;
+    wire CDACK_core = !_AS && (cas_ack || (cas_prev && !_CAS && !VIDEO));
+    wire DTACK_latch = !_AS && (dtack_ack || (dtack_prev && !_DTACK_in));
 
-    /*always_ff @(posedge DOTCK) begin
-        if (_AS) begin
-            CDACK_flop <= 1'b0;
-        end else if ((!_CAS && !VIDEO) || !_DTACK) begin
-            CDACK_flop <= 1'b1;
-        end
-    end*/
-
-    // It's not quite that simple though; we have to split this logic into two parts since it requires both async and sync set/clear
-    // Xilinx FPGAs don't support flops with both async preset and clear, so we have to handle them separately and or the results together
-    logic CDACK_core;
-    logic DTACK_latch;
-
-    // Flop with async clear (_AS) and clock (_CAS)
-    always_ff @(negedge _CAS, posedge _AS) begin
-        if (_AS) begin
-            CDACK_core <= 1'b0;
-        end else begin
-            if (!VIDEO) begin
-                CDACK_core <= 1'b1;
-            end
-        end
-    end
-
-    // Separate async latch for _DTACK
-    always_ff @(negedge _DTACK_in, posedge _AS) begin
-        if (_AS) begin
-            DTACK_latch <= 1'b0;
-        end else begin
-            DTACK_latch <= 1'b1;
-        end
+    always_ff @(posedge clk_sys) begin
+        cas_prev <= _CAS;
+        dtack_prev <= _DTACK_in;
+        cas_ack <= CDACK_core;
+        dtack_ack <= DTACK_latch;
     end
 
     // OR them together to form the final flop output
@@ -1497,7 +1467,7 @@ module CPU_board(
             end
             // Early-termination detectors: during a VPA cycle nothing on the
             // CPU board should ack the cycle — VMA/E is the only legal
-            // terminator. If CDACK_core or the async DTACK_latch ever asserts
+            // terminator. If CDACK_core or DTACK_latch ever asserts
             // mid-VPA-cycle, a rogue ack (e.g. a decode glitch from the
             // _CMUX-muxed address bits) is ending 6800 cycles early.
             if (!_VPA_in && !_AS) begin
