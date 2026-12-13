@@ -89,6 +89,22 @@ be flushed.
 - **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
 - **Screen Color** — paper‑white, green, or amber CRT emulation.
 
+### Experimental fast boot for development
+
+Run `python tools/fastboot.py local/fastboot` from the repo root with a new
+output directory. It generates interleaved 16 KB H and 3A images and their
+split CPU ROM files. To build a fast-boot core, copy the four generated
+`.mem` files over the matching files in `rtl/` **in a separate project copy**
+and compile that copy in Quartus. The CPU ROMs are embedded in the RBF.
+
+Both revisions skip the full RAM pattern and address sweeps on cold and
+warm starts, including extended passes. The ROM checksum, RAM sizing,
+low-memory and screen checks, and I/O diagnostics still run. The skipped
+tests normally leave the tested memory filled with `FF`. Its contents can
+now vary or persist across resets. Use the stock build for diagnostics
+and to reproduce guest issues. These images target the MiSTer SDRAM core
+and have not been verified on hardware.
+
 ### Keyboard & mouse
 
 - USB keyboard and mouse work directly through MiSTer's HPS.
