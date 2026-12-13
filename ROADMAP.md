@@ -44,12 +44,28 @@ that resolves it is unknown. Keep both capacities selectable.
 
 ## 2. Sun 800K floppy drive
 
-Establish the required I/O ROM, drive detection and head-select wiring.
-Extend the Sony drive's single-sided geometry, GCR address fields, track
-cache keys and writeback to distinguish both sides. Check raw and tagged
-images, including sector order and tag offsets at each speed-zone boundary.
-Verify head switches with dirty data, write protection, eject and remount.
-Keep 400K media working and track blank-disk formatting separately.
+**RTL implemented, awaiting Quartus and hardware verification.** The
+bundled A8 image identifies itself as `Lisa 2/5 I/O Board SS+DS`. Its
+routine at `$1405` probes SIDES (register 12) and reports format `$02` or
+`$22`. The code at `$1305` uses bit 5 of `$33` to select `$0409` or
+`$0408`. The I/O board inverts the latch output, giving RDDATA0 or
+RDDATA1. Keep this ROM for the upgrade. An original single-sided A8
+dump is different.
+
+1. Run [the firmware probe](tests/tb_sony_rom.sv) and
+   [the media bench](tests/tb_sony_media.sv) using their header commands.
+   The probe models sense data on D7. The media bench injects decoded
+   writes at the cache. Serial timing still needs a guest test.
+2. Check Quartus timing, then boot a known 400K Lisa disk at 1× with
+   H, A8 and the default drive. Confirm an 800K image appears absent.
+3. With 3A and A8 select **Sony Drive → 800K** and **Reset & Apply**.
+   Boot MacWorks Plus from a known 400K disk. Mount an 800K installer,
+   read files across both sides and test a writable copy. Eject, wait
+   for writes to finish, remount and verify the saved contents.
+   Repeat with raw and tagged images and check write protection.
+
+**Separate follow-up** — implement blank-disk formatting and address-field
+writes. Use preformatted images for these tests.
 
 ## 3. MacWorks Plus II and the PFG
 

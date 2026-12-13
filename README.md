@@ -52,9 +52,9 @@ ProFile images live in `/media/fat/games/Apple-Lisa/` and are
 </mistergamedescription>
 ```
 
-### Mounting a floppy disk (Sony 400K)
+### Mounting a floppy disk (Sony 400K or experimental 800K)
 
-The core emulates the Lisa's internal **Sony 400K 3.5″ floppy drive** (slot `S1`,
+By default the core emulates the Lisa's internal **Sony 400K 3.5″ floppy drive** (slot `S1`,
 `Mount Floppy` in the OSD). **Both reading and writing work** — you can boot from
 a floppy and save documents to one from the Office System desktop; writes are
 flushed back to the disk image on the SD card.
@@ -64,6 +64,12 @@ images (409,684 bytes without tags or 419,284 bytes with tags). Use `Mount Flopp
 to open `.dc42`, `.dc`, `.image`, `.img` or `.dsk` files. Raw images have no place to
 store the Lisa's sector tags. The drive supplies zeroes for those tags, so use
 tagged Disk Copy 4.2 for Lisa disks that depend on them.
+
+For MacWorks Plus, select **I/O ROM → A8**, **Sony Drive → 800K** and
+**Reset & Apply**. The bundled A8 supports both drive types. The experimental
+800K drive accepts 400K disks as well as raw 800K images (819,200 bytes)
+and Disk Copy 4.2 images (819,284 bytes without tags or 838,484 with tags).
+Use writable copies for testing. Hardware verification is pending.
 
 To save to a floppy from the desktop it must already be in Lisa Office System
 format — **formatting/initializing a blank floppy in the core does not work yet**

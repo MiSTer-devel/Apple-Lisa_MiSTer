@@ -1,5 +1,5 @@
 // ============================================================================
-// sony_drive.sv  --  Virtual Apple Sony 3.5" 400K floppy drive + media
+// sony_drive.sv  --  Virtual Apple Sony 3.5" 400K/800K floppy drive + media
 //
 // Sits at the Lisa FDC's drive-mechanism boundary (the ESFLOPPY signals routed
 // out of top.sv / Apple-Lisa.sv). The Lisa's native 6504 floppy controller +
@@ -18,11 +18,6 @@
 //     mux: GCR flux when the RDDATA register is addressed, else the addressed
 //     sense-register level (floppy.v:218-220, 1-bit serialized).
 //
-// STATUS: M0 skeleton -- structurally complete, compiles & fits. The items
-// tagged "HW TODO" are the on-hardware bring-up milestones (M1-M6 in the plan):
-// confirm the PH<->register bit order, sweep BIT_PERIOD/pulse width, add the
-// 12 Lisa tag bytes (524-byte data field), DC42 header/tag de-skew in the
-// loader, 10-cell self-sync, and TACH cadence.
 // ============================================================================
 
 module sony_drive #(
@@ -49,6 +44,7 @@ module sony_drive #(
     output wire        rda_serial,     // -> top.RDA_ESFLOPPY (RDA == SNS)
 
     // ---- Media / OSD ----
+    input  wire        drive800k,      // mechanism option sampled during reset
     input  wire        img_mounted,    // slot-1 mount pulse
     input  wire [63:0] img_size,
     input  wire        img_readonly,   // hps_io: mounted read-only (valid at the mount pulse)
@@ -111,13 +107,18 @@ module sony_drive #(
     localparam RDDATA1 = 4'd9;  // R read data, side 1
 
     // ------------------------------------------------------------------
-    // Sense register read-back vector (floppy.v:100-117), 400K single-sided
+    // The bundled SS+DS A8 ROM probes SIDES before a disk is inserted.
     // ------------------------------------------------------------------
+    reg double_head = 1'b0;
+    reg image_ds = 1'b0;
+    always @(posedge clk_sys)
+        if (reset) double_head <= drive800k;
+
     wire [15:0] sense_reg = {
         1'b0,                  // 15 DRVIN     (0 = drive installed)
         1'b0,                  // 14 INSTALLED (0 = present)
         1'b0,                  // 13 READY     (0 = ready)
-        1'b0,                  // 12 SIDES     (0 = single-sided 400K)
+        double_head,           // 12 SIDES (mechanism, independent of media)
         1'b0,                  // 11 unused
         1'b0,                  // 10 SUPERDR   (0 = not a superdrive)
         1'b0,                  //  9 RDDATA1   (served by flux mux)
@@ -142,15 +143,18 @@ module sony_drive #(
     localparam [63:0] RAW_SIZE = 64'd409600;
     localparam [63:0] DC42_SIZE = RAW_SIZE + {32'd0, DC42_DATA_BASE};
     localparam [63:0] DC42_TAGGED_SIZE = {32'd0, DC42_TAG_BASE} + 64'd9600;
+    localparam [63:0] RAW_DS = RAW_SIZE + RAW_SIZE;
+    localparam [63:0] DC42_DS = DC42_SIZE + RAW_SIZE;
+    localparam [63:0] TAGGED_DS = DC42_DS + 64'd19200;
     // mount diagnostics for the LFLP probe
     reg        mnt_seen = 1'b0, eject_seen = 1'b0;
     reg [1:0]  mnt_cnt  = 2'd0;
     reg        img_mounted_d = 1'b0;
     wire       img_size_nz = (img_size != 64'd0);
     wire       mount_event = img_mounted && !img_mounted_d;
-    wire       media_change = mount_event || eject_wr;
-    wire       tagged_dc42 = (img_size == DC42_TAGGED_SIZE);
-    wire       dc42 = tagged_dc42 || (img_size == DC42_SIZE);
+    wire       mount_ds = img_size == RAW_DS || img_size == DC42_DS || img_size == TAGGED_DS;
+    wire       tagged_dc42 = (img_size == DC42_TAGGED_SIZE) || (img_size == TAGGED_DS);
+    wire       dc42 = tagged_dc42 || (img_size == DC42_SIZE) || (img_size == DC42_DS);
     always @(posedge clk_sys) begin
         img_mounted_d <= img_mounted;
         if (eject_wr) eject_seen <= 1'b1;
@@ -158,7 +162,8 @@ module sony_drive #(
         if (mount_event) begin
             mnt_seen   <= 1'b1;
             mnt_cnt    <= mnt_cnt + 2'd1;
-            disk_in    <= dc42 || (img_size == RAW_SIZE);
+            disk_in    <= dc42 || (img_size == RAW_SIZE) || mount_ds;
+            image_ds   <= mount_ds;
             wprot      <= img_readonly;
             image_dc42 <= dc42;
             image_tags <= tagged_dc42;
@@ -196,7 +201,18 @@ module sony_drive #(
     // 1->0 at the menu generates a fresh insertion event (6504 sees eject then
     // insert) -> FDIR -> the ROM auto-boots the floppy.
     wire   force_absent, force_motor;              // from LFLP source (default 0)
-    assign disk_present = disk_in & ~force_absent;
+    assign disk_present = disk_in && !force_absent && (!image_ds || double_head);
+
+    // $1305 in the A8 SS+DS ROM selects $0408/$0409 (inverted HDS)
+    // before addressing RDDATA. Status reads also toggle HDS, so retain
+    // the last data head across sense accesses and the write burst.
+    reg head = 0;
+    wire reading_data = sel && !lstrb && (raddr == RDDATA0 || raddr == RDDATA1);
+    always @(posedge clk_sys) begin
+        if (reset || mount_event) head <= 0;
+        else if (reading_data && _WRQ) head <= raddr[0];
+    end
+    wire drive_side = image_ds && head;
     wire   motor_on     = ~driveRegs[MOTORON] | force_motor;
 
     // ------------------------------------------------------------------
@@ -286,6 +302,7 @@ module sony_drive #(
     // during a load would shift soff under the in-flight fetch and mislabel the
     // buffer. Mirrors the encoder's shift-add math.
     // ------------------------------------------------------------------
+    reg        ld_side;
     reg  [6:0] ld_track;                     // track latched for the current load
     wire [3:0] spt =
         (ld_track[6:4]==3'd0)?4'd12:(ld_track[6:4]==3'd1)?4'd11:
@@ -296,7 +313,7 @@ module sony_drive #(
     wire [9:0] tt10 = {ld_track,3'b000} + {2'b00,ld_track,1'b0};
     wire [9:0] tt9  = {ld_track,3'b000} + {3'b000,ld_track};
     wire [9:0] tt8  = {ld_track,3'b000};
-    wire [9:0] soff =
+    wire [9:0] single_base =
         (ld_track==7'd0)?10'd0:
         (trackm1[6:4]==3'd0)?tt12:
         (trackm1[6:4]==3'd1)?(tt11+10'd16):
@@ -305,19 +322,25 @@ module sony_drive #(
         (tt8+10'd160);
 
     // ------------------------------------------------------------------
+    // Image order is cylinder 0 lower, cylinder 0 upper, cylinder 1
+    // lower, etc. Tags follow all data sectors in the same order.
+    wire [10:0] soff = image_ds ? {single_base, 1'b0} + (ld_side ? {7'd0, spt} : 11'd0)
+                                : {1'b0, single_base};
+    wire [19:0] tag_base = image_ds ? DC42_DS[19:0] : DC42_TAG_BASE[19:0];
+
     // SD track-load engine. Load DATA, then TAGS when the image has them. Each job
     // copies `wcount` 16-bit words starting at image word `src_wbase` into the
     // track buffer at word `dst_wbase`, streaming whole SD blocks and skipping
     // the leading partial-block words. Handles the DC42 84-byte header (data at
-    // byte 84 = word 42) and the separate tag block (byte 409684 = word 204842),
+    // byte 84 = word 42) and the separate tag block (byte 409684 or 819284),
     // both word-aligned because sector/tag strides are even.
     //   buffer layout (16-bit words): DATA sector s -> [s*256 .. s*256+255];
     //                                 TAGS sector s -> [3072 + s*6 .. +5] (12 B)
     // ------------------------------------------------------------------
     localparam [11:0] TAG_WBASE = 12'd3072;             // tag region base word
     wire [9:0] data_offset = image_dc42 ? DC42_DATA_BASE[9:0] : 10'd0;
-    wire [19:0] data_src = {11'd0, data_offset[9:1]} + {2'd0, soff, 8'd0};
-    wire [19:0] tag_src  = DC42_TAG_BASE[20:1] + {6'd0, soff, 2'b00} + {7'd0, soff, 1'b0};
+    wire [19:0] data_src = {11'd0, data_offset[9:1]} + {1'b0, soff, 8'd0};
+    wire [19:0] tag_src  = {1'b0, tag_base[19:1]} + {7'd0, soff, 2'b00} + {8'd0, soff, 1'b0};
     wire [11:0] data_cnt = {spt, 8'd0};                            // spt*256 data words
     wire [11:0] tag_cnt  = {6'd0, spt, 2'b00} + {7'd0, spt, 1'b0}; // spt*6 tag words
 
@@ -333,7 +356,8 @@ module sony_drive #(
     reg [11:0] wcount;
     reg [11:0] dst_wbase;
     reg [6:0]  loaded_track = 7'd127;  // invalid at power-up so the first track loads
-    reg [9:0]  cached_sector_base;   // first sector of the track in the buffer
+    reg        loaded_side;
+    reg [10:0] cached_sector_base;   // first sector of the track in the buffer
     reg        sd_ack_d;
 
     wire [19:0] job_src = (job==1'b0) ? data_src : tag_src;
@@ -344,7 +368,8 @@ module sony_drive #(
     // not hold the current track. loaded_track resets to 127 (invalid), so a
     // fresh disk or a post-reset state always triggers a load. Combinational so
     // there is no pulse to miss.
-    wire need_load = disk_present && (driveTrack != loaded_track);
+    wire cache_hit = driveTrack == loaded_track && drive_side == loaded_side;
+    wire need_load = disk_present && !cache_hit;
 
     // sticky diagnostics (survive reset) for the LFLP probe
     reg load_ever = 1'b0, sdack_ever = 1'b0;
@@ -379,7 +404,7 @@ module sony_drive #(
     reg  [3:0] fb_clr_sec = 4'd0;
     reg  [7:0] fb_flushed = 8'd0;              // sectors flushed (probe)
 
-    reg  [9:0]  fb_sabs;
+    reg  [10:0] fb_sabs;
     reg  [19:0] fb_tagaddr;
     wire [8:0]  fb_tag_offset = fb_tagaddr[8:0];
     wire        fb_tag_split  = fb_tag_offset > 9'd500;
@@ -387,15 +412,17 @@ module sony_drive #(
         wr_dirty[0]?4'd0 : wr_dirty[1]?4'd1 : wr_dirty[2]?4'd2 : wr_dirty[3]?4'd3 :
         wr_dirty[4]?4'd4 : wr_dirty[5]?4'd5 : wr_dirty[6]?4'd6 : wr_dirty[7]?4'd7 :
         wr_dirty[8]?4'd8 : wr_dirty[9]?4'd9 : wr_dirty[10]?4'd10 : 4'd11;
+    // Guest eject clears disk_in but leaves the file open for writeback.
+    // Only a slot change or reset cancels pending writes.
     wire fb_ok = (wr_dirty != 12'd0) && !fb_clr_stb && (wr_settle == 20'd0) && !wr_active
-                 && disk_in && !wprot;
+                 && !wprot;
 
     always @(posedge clk_sys) begin
         sd_ack_d   <= sd_ack;
         load_we    <= 1'b0;
         fb_clr_stb <= 1'b0;
 
-        if (reset || media_change) begin
+        if (reset || mount_event) begin
             ld_state     <= LD_IDLE;
             sd_rd        <= 1'b0;
             sd_wr        <= 1'b0;
@@ -411,6 +438,8 @@ module sony_drive #(
                         fb_job    <= 3'd0;
                         ld_state  <= FB_SECTOR;
                     end else if (need_load && wr_dirty == 12'd0) begin
+                        loaded_track <= 7'd127; // buffer is being overwritten
+                        ld_side  <= drive_side;
                         ld_track <= driveTrack;   // latch the track for this load
                         job      <= 1'b0;
                         ld_state <= LD_SETUP;
@@ -418,7 +447,7 @@ module sony_drive #(
                 end
 
                 FB_SECTOR: begin
-                    fb_sabs  <= cached_sector_base + {6'd0, fb_sector};
+                    fb_sabs  <= cached_sector_base + {7'd0, fb_sector};
                     ld_state <= FB_SETUP;
                 end
 
@@ -428,16 +457,16 @@ module sony_drive #(
                     3'd0: begin
                         // Prepare the tag address while starting the data block.
                         if (image_tags)
-                            fb_tagaddr <= DC42_TAG_BASE[19:0] + {7'd0, fb_sabs, 3'b000}
-                                                            + {8'd0, fb_sabs, 2'b00};
-                        fb_lba <= {10'd0, fb_sabs};             // data block s_abs
+                            fb_tagaddr <= tag_base + {6'd0, fb_sabs, 3'b000}
+                                                   + {7'd0, fb_sabs, 2'b00};
+                        fb_lba <= {9'd0, fb_sabs};             // data block s_abs
                         fb_lo  <= data_offset;  fb_hi <= 10'd512;
                         fb_soff_cur <= 10'd0;  fb_istag <= 1'b0;
                         fb_i <= 10'd0;
                         ld_state <= image_dc42 ? FB_RDREQ : FB_PATCH;
                     end
                     3'd1: begin
-                        fb_lba <= {10'd0, fb_sabs} + 20'd1;     // data spill block
+                        fb_lba <= {9'd0, fb_sabs} + 20'd1;     // data spill block
                         fb_lo  <= 10'd0;   fb_hi <= data_offset;
                         fb_soff_cur <= 10'd512 - data_offset; fb_istag <= 1'b0;
                         ld_state <= FB_RDREQ;
@@ -581,6 +610,7 @@ module sony_drive #(
                             ld_state <= LD_SETUP;
                         end else begin
                             loaded_track <= ld_track;
+                            loaded_side  <= ld_side;
                             ld_state     <= LD_IDLE;
                         end
                     end else begin
@@ -599,13 +629,18 @@ module sony_drive #(
     wire       enc_sync;
     reg        enc_ready;               // pulses once per GCR byte (from serializer)
 
+    // Never splice a partial sector from the old head into the new one.
+    reg stream_reset = 1;
+    always @(posedge clk_sys)
+        stream_reset <= reset || !disk_present || !cache_hit || mount_event;
+
     sony_gcr_encoder enc (
         .clk   (clk_sys),
         .ready (enc_ready),
-        .rst   (reset),
-        .side  (1'b0),                  // single-sided 400K
-        .sides (1'b0),
-        .track (driveTrack),
+        .rst   (stream_reset),
+        .side  (loaded_side),
+        .sides (image_ds),
+        .track (loaded_track),
         .o_sector (enc_sector),
         .o_srcoff (enc_srcoff),
         .idata (enc_idata),
@@ -645,7 +680,7 @@ module sony_drive #(
         enc_ready <= 1'b0;
         flux      <= 1'b0;
 
-        if (reset) begin
+        if (stream_reset) begin
             bit_div   <= 9'd0;
             cell_idx  <= 4'd0;
             shreg     <= 8'hFF;
@@ -699,7 +734,7 @@ module sony_drive #(
     wire flux_out = flux_invert ? ~flux : flux;
     assign rda_serial =
         ~sel                              ? 1'b1 :          // not selected -> idle high
-        (raddr == RDDATA0 || raddr == RDDATA1) ? flux_out : // RDDATA -> serial GCR flux
+        (raddr == RDDATA0 || raddr == RDDATA1) ? (stream_reset ? flux_invert : flux_out) :
                                             sense_reg[raddr]; // else -> held status level
 
     // ==================================================================
@@ -784,7 +819,7 @@ module sony_drive #(
         : ({wr_sector, 8'd0} + {4'd0, wr_doff[8:1]});
     wire       wr_bsel   = wr_istag ? wr_bytecnt[0] : wr_doff[0];
     wire       wr_buffer_ready = disk_present && !wprot && ld_state == LD_IDLE &&
-                                 loaded_track == driveTrack && wr_sector < spt;
+                                 cache_hit && wr_sector < spt;
 
     always @(posedge clk_sys) begin
         wrd_d <= WRD;
@@ -938,7 +973,7 @@ module sony_drive #(
             wr_emit <= wr_emit - 2'd1;
         end
 
-        if (reset || media_change) begin
+        if (reset || mount_event) begin
             wr_dirty <= 12'd0;
             wr_settle <= 20'd0;
             wrw_we <= 1'b0;

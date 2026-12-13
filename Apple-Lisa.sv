@@ -97,6 +97,7 @@ module emu
         "O7,CPU ROM,H ROM,3A ROM;",
         "OFG,XL RAM (3A only),Off,3.875MB,4MB;",
         "O8,I/O ROM,A8 ROM,40 ROM;",
+        "OH,Sony Drive,400K,800K (experimental);",
         "ODE,Screen Color,Paper White,Green CRT,Amber CRT;",
         "-;",
         "R0,Reset & Apply;",
@@ -776,7 +777,7 @@ module emu
         .img_size(img_size)
     );
 
-    // ---- Sony 3.5" 400K floppy drive (slot 1) ------------------------------
+    // ---- Sony 3.5" floppy drive (slot 1) ------------------------------
     // Attaches to the Lisa FDC's internal (ESFLOPPY) drive boundary exposed by
     // top.sv. In Sony mode (IO_ROM_SEL=status[8]=0, FLOPPY_SRC=0) top ties
     // RDA==SNS to the single wire flp_rda that this drive drives.
@@ -790,6 +791,7 @@ module emu
         .reset(!n_reset),
 
         // drive-mechanism boundary (from top.sv ESFLOPPY outputs)
+        .drive800k(status[17] && !status[8]),
         .PH(flp_PH),
         .HDS(flp_HDS),
         .MT0(flp_MT0),
@@ -878,7 +880,7 @@ module emu
         ._RAS_SRAM(_RAS_SRAM),
         ._CAS_SRAM(_CAS_SRAM),
 
-        // Floppy: internal Sony 400K drive (sony_drive), attached via ESFLOPPY.
+        // Floppy: internal Sony drive (sony_drive), attached via ESFLOPPY.
         .RAM_SEL(ram_size),
         .ESFLOPPY_COMM_BUS(),
         .RDA_ESFLOPPY(flp_rda),   // drive -> Lisa (RDA == SNS in Sony mode)
