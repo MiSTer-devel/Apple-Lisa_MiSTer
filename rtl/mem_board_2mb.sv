@@ -31,9 +31,10 @@ module mem_board_2mb(
     input wire A18,
     input wire A19,
     input wire A20,
+    input wire A21,
 
-    // The RAM size select lines from the jumpers on the PCB
-    input logic [1:0] RAM_SEL,
+    // Stock jumper settings 0-3, XL expansion settings 4-5
+    input logic [2:0] RAM_SEL,
 
     // The 20-ish MHz dot clock
     input logic clk_sys,
@@ -70,7 +71,7 @@ module mem_board_2mb(
     output logic _WE_SRAM,
     output logic _UDS_SRAM,
     output logic _LDS_SRAM,
-    output logic [20:1] A_SRAM,
+    output logic [21:1] A_SRAM,
     input logic [15:0] DIN_SRAM,
     output logic [15:0] DOUT_SRAM,
     output logic SRAM_BUS_DIR,
@@ -111,7 +112,7 @@ module mem_board_2mb(
     end
 
     // The original RAM boards would decode the high-order address lines and SLOT signals to generate a board select signal
-    // But since we just have a single board with 2MB of SDRAM, we can just tie the board select high all the time
+    // But since we just have a single SDRAM interface, we can just tie the board select high all the time
     assign BDSL = 1'b1;
 
     // We latch the board select signal when RAS is low, for use in the parity-checking circuitry
@@ -216,7 +217,7 @@ module mem_board_2mb(
     // Then, when we see the next read to that address, we send bad parity back to the CPU board by forcing HDER_out low
     // If the CPU board writes to that same address with HDER_in deasserted, then we clear the flag and send good parity again
     // Note that this strategy only allows us to force bad parity on one address at a time, but this is good enough to pass the ROM's tests
-    logic [20:1] latched_bad_parity_address;
+    logic [21:1] latched_bad_parity_address;
     logic force_bad_parity;
     logic HDER_force_bad_parity;
     always_ff @(posedge clk_sys) begin
@@ -225,19 +226,19 @@ module mem_board_2mb(
             // We'll end up here whenever a write happens; now check if HDER_in is asserted
             if (!_HDER_in) begin
                 // If it is, then latch the address and set the flag to force bad parity on the next read to that address
-                latched_bad_parity_address <= {A20, A19, A18, A17, A16, buffered_RA};
+                latched_bad_parity_address <= A_SRAM;
                 force_bad_parity <= 1'b1;
             end else begin
                 // If not, then check if we're writing to the same address that we had previously latched for bad parity
                 // If we are, then clear the flag so we send good parity again
-                if ({A20, A19, A18, A17, A16, buffered_RA} == latched_bad_parity_address) begin
+                if (A_SRAM == latched_bad_parity_address) begin
                     force_bad_parity <= 1'b0;
                 end
             end
         // Now check if we're doing a read operation
         end else if (!_CAS_sdram && !_RAS_sdram && MREAD) begin
             // If so, then see if the address matches the one we latched for bad parity
-            if ({A20, A19, A18, A17, A16, buffered_RA} == latched_bad_parity_address) begin
+            if (A_SRAM == latched_bad_parity_address) begin
                 // If it does, then set the HDER_force_bad_parity signal to whatever our force_bad_parity flag is
                 HDER_force_bad_parity <= force_bad_parity;
             end else begin
@@ -254,52 +255,24 @@ module mem_board_2mb(
     assign _HDER_out = disable_parity ? ~HDER_force_bad_parity : (LBDSL_readop & invalid_parity_latched ? 1'b0 : 1'b1);
     assign HDER_OE = disable_parity ? HDER_force_bad_parity : (LBDSL_readop & invalid_parity_latched);
 
-    // The last thing to do before we instantiate the SDRAM controller is to implement the RAM size select jumpers
-    // All we do is check the jumpers and inhibit RAS/CAS if the CPU tries to access memory beyond the selected size
-    // The jumper configs are:
-        // 00 = 512KB
-        // 01 = 1MB
-        // 10 = 1.5MB
-        // 11 = 2MB (all RAM enabled)
-    logic _CAS_sdram;
-    logic _RAS_sdram;
-    assign _RAS_SDRAM_out = _RAS_sdram;
-    assign _CAS_SDRAM_out = _CAS_sdram;
+    // Stock sizes ignore the XL bank line. Early MacWorks Plus maps out
+    // $3E0000-$3FFFFF, so the 3.875 MiB option must inhibit both strobes
+    // there, without removing the same region in the lower bank.
+    wire bank = RAM_SEL[2] && A21;
+    logic absent;
     always_comb begin
         case (RAM_SEL)
-            2'b00: begin // 512KB
-                if (A20 || A19) begin // If either A20 or A19 is set, then it means the CPU is trying to access beyond 512KB
-                    _CAS_sdram = 1'b1;
-                    _RAS_sdram = 1'b1;
-                end else begin
-                    _CAS_sdram = _CAS;
-                    _RAS_sdram = _RAS;
-                end
-            end
-            2'b01: begin // 1MB
-                if (A20) begin // If A20 is set, then it means the CPU is trying to access beyond 1MB
-                    _CAS_sdram = 1'b1;
-                    _RAS_sdram = 1'b1;
-                end else begin
-                    _CAS_sdram = _CAS;
-                    _RAS_sdram = _RAS;
-                end
-            end
-            2'b10: begin // 1.5MB
-                if (A20 && A19) begin // If both A20 and A19 are set, then it means the CPU is trying to access beyond 1.5MB
-                    _CAS_sdram = 1'b1;
-                    _RAS_sdram = 1'b1;
-                end else begin
-                    _CAS_sdram = _CAS;
-                    _RAS_sdram = _RAS;
-                end
-            end
-            default: begin // 2MB, all RAM enabled
-                _CAS_sdram = _CAS;
-                _RAS_sdram = _RAS;
-            end
+            3'd0: absent = A20 || A19; // 512 KiB
+            3'd1: absent = A20;        // 1 MiB
+            3'd2: absent = A20 && A19; // 1.5 MiB
+            3'd4: absent = bank && A20 && A19 && A18 && A17;
+            default: absent = 1'b0;    // 2 or 4 MiB
         endcase
     end
+    wire _RAS_sdram = _RAS || absent;
+    wire _CAS_sdram = _CAS || absent;
+    assign _RAS_SDRAM_out = _RAS_sdram;
+    assign _CAS_SDRAM_out = _CAS_sdram;
 
     // Now make the SDRAM controller instance
     SDRAM_Controller_Flat SDRAM_2MB(
@@ -310,6 +283,7 @@ module mem_board_2mb(
         .A18(A18),
         .A19(A19),
         .A20(A20),
+        .A21(bank),
         // The controller samples write data only during writes. Keep the
         // readback mux on the parity bus out of the SDRAM write path.
         .MD(MD_IN),

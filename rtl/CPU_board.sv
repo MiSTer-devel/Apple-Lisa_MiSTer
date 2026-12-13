@@ -79,6 +79,7 @@ module CPU_board(
     output logic _CAS,
     output logic _RAS,
     (* MARK_DEBUG = "TRUE" *) output logic A20, // tri-state b/c of BGACK
+    output wire A21, // MacPhail XL expansion bank request
     output logic _HSYNC,
     input logic _HDER_in,
     output logic _HDER_out,
@@ -712,33 +713,17 @@ module CPU_board(
     // And same for the I/O address
     assign IOA = _BGACK ? IOA_int : 4'bz;
 
-    // A couple more memory-related things: first, the video address latch
-    // This latch holds A15-A20 (the video page address), and is constantly output to the RAM during vid cycles
-    // The vid logic just iterates thru all the lower addr bits and these stay constant
-    // Changing the addr in this latch lets you move the 32K screen page anywhere in memory
-    // It also has an LED hooked to it that blinks during ROM diagnostics
-    // _VAL is the latch signal for the vid addr latch
-    logic _VAL, _VAL_prev;
-    logic [7:0] VAL_output;
-    always_ff @(posedge clk_sys, negedge _RESET) begin
-        if (!_RESET) begin
-            // Clear it if we're in reset, just to make sure that it's in a known state instead of XXXXX
-            VAL_output <= 8'b0;
-        end else if (dotck_en) begin
-            if (!_VAL && _VAL_prev) begin
-                // Put the video address in the top part of the output, then a 0, and then the LED value
-                VAL_output <= {UD_CPU_out[5:0], 1'b0, UD_CPU_out[7]};
-            end
-            _VAL_prev <= _VAL;
-        end
-    end
+    // Video page selection and the XL bank line are independent of the MMU.
+    logic _VAL;
+    wire [20:15] video_page;
+    lisa_page_latch page_latch(
+        .clk(clk_sys), .dotck_en(dotck_en), .reset_n(_RESET),
+        .val_n(_VAL), .data(UD_CPU_out[7:0]), .video_cycle(_CMUX),
+        .cpu_owner(_BGACK), .cpu_high(UA[22:21]),
+        .page(video_page), .led(VAL_LED), .bank(A21)
+    );
+    assign A[20:15] = _CMUX ? video_page : 6'bz;
 
-    // Put the latched video address on the addr bus if CMUX is deasserted (meaning we're in a video cycle), else high-z
-    assign A[20:15] = ~_CMUX ? 6'bz : VAL_output[7:2];
-    // Same for the LED; only drive it if we're in a vid cycle
-    assign VAL_LED = ~_CMUX ? 1'bz : VAL_output[0];
-
-    // Final memory thing: the RAM address mux
     // RAM can be addressed by either the regular (MMU-generated) address bus or the video address bus, it's picked by a mux
     // And not only that, but we have 8 RAM address (RA) lines but 16 addr lines to fit on them
     // So we have to mux that too, meaning we need a 4-to-1 mux for each RA line

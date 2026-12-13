@@ -42,7 +42,7 @@ module simtop(
     logic _WE_SRAM;
     logic _UDS_SRAM;
     logic _LDS_SRAM;
-    logic [20:1] A_SRAM;
+    logic [21:1] A_SRAM;
 
     wire [7:0] ESFLOPPY_COMM_BUS;
     logic WRD_ESFLOPPY;
@@ -135,7 +135,7 @@ module simtop(
         .DIN_SRAM(16'b0),
         .DOUT_SRAM(),
 
-        .RAM_SEL(2'b11),
+        .RAM_SEL(3'd3),
 
         .ESFLOPPY_COMM_BUS(ESFLOPPY_COMM_BUS),
         .RDA_ESFLOPPY(1'b1),

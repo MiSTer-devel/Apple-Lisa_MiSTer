@@ -95,6 +95,7 @@ module emu
         "O34,RAM Size,512KB,1MB,1.5MB,2MB;",
         "O56,CPU Speed,1x (5MHz),2x,3x,4x (experimental);",
         "O7,CPU ROM,H ROM,3A ROM;",
+        "OFG,XL RAM (3A only),Off,3.875MB,4MB;",
         "O8,I/O ROM,A8 ROM,40 ROM;",
         "ODE,Screen Color,Paper White,Green CRT,Amber CRT;",
         "-;",
@@ -214,6 +215,19 @@ module emu
             rst_cnt <= rst_cnt - 1'b1;
         end else begin
             n_reset <= 1;
+        end
+    end
+
+    // Apply capacity changes only during reset, never mid-access. Preserve
+    // saved O34 choices for H ROM and when the XL override is off.
+    logic [2:0] ram_size;
+    always_ff @(posedge clk_sys) begin
+        if (!n_reset) begin
+            case ({status[7], status[16:15]})
+                3'b101: ram_size <= 3'd4; // 3A, top 128 KiB absent
+                3'b110: ram_size <= 3'd5; // 3A, full 4 MiB
+                default: ram_size <= {1'b0, status[4:3]};
+            endcase
         end
     end
 
@@ -543,7 +557,7 @@ module emu
     wire _WE_SRAM;
     wire _UDS_SRAM;
     wire _LDS_SRAM;
-    wire [20:1] A_SRAM;
+    wire [21:1] A_SRAM;
     wire _RAS_SRAM;   // RAM-size-inhibited RAS (T0), from top/mem_board_2mb
     wire _CAS_SRAM;   // RAM-size-inhibited CAS (T2)
 
@@ -855,7 +869,7 @@ module emu
         ._CAS_SRAM(_CAS_SRAM),
 
         // Floppy: internal Sony 400K drive (sony_drive), attached via ESFLOPPY.
-        .RAM_SEL(status[4:3]),
+        .RAM_SEL(ram_size),
         .ESFLOPPY_COMM_BUS(),
         .RDA_ESFLOPPY(flp_rda),   // drive -> Lisa (RDA == SNS in Sony mode)
         .WRD_ESFLOPPY(flp_WRD),   // Lisa -> drive (write, unused read-only)

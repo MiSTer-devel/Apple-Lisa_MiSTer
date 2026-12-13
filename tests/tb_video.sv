@@ -1,6 +1,7 @@
 // From the repository root:
 // iverilog -g2012 -s tb_video -o /tmp/video.vvp tests/tb_video.sv rtl/clock_divider.v rtl/sdram_lisa.sv rtl/mem_board_2mb.sv rtl/parity_generator_LS280.sv rtl/SDRAM_Controller_Flat.sv
 // vvp /tmp/video.vvp
+// vvp /tmp/video.vvp +stock
 `timescale 1ns/1ps
 module tb_video;
     reg clk = 0;
@@ -13,7 +14,7 @@ module tb_video;
     wire [15:0] dq, data;
     reg [15:0] word_id = 0;
     wire nr, nc, nw;
-    wire [19:0] address;
+    wire [20:0] address;
     wire [12:0] pins;
     wire ras_pin, cas_pin;
     wire [15:0] md;
@@ -25,11 +26,13 @@ module tb_video;
     wire is_write = !phase[3] && i[0];
     wire [15:0] pattern = word_id ^ 16'hafe5;
     wire [1:0] masks = (i >> 1) % 3;
+    reg stock;
+    initial stock = $test$plusargs("stock");
     mem_board_2mb board(
         ._OE_SRAM(we), ._UDS_SRAM(mh), ._LDS_SRAM(ml), .DOUT_SRAM(wd),
         .RA(ras ? next_id[7:0] : word_id[15:8]),
         .A16(1'b0), .A17(1'b0), .A18(1'b0), .A19(1'b0), .A20(1'b0),
-        .RAM_SEL(2'b11), .clk_sys(clk), .dotck_en(dot),
+        .A21(word_id[0]), .RAM_SEL(stock ? 3'd3 : 3'd5), .clk_sys(clk), .dotck_en(dot),
         ._UDS(masks[1]), ._LDS(masks[0]), ._CAS(cas), ._RAS(ras), .MREAD(!is_write),
         .MD_IN(pattern), .MD_OUT(md), ._HDER_in(1'b1), ._SFER_in(1'b1),
         .A_SRAM(address), .DIN_SRAM(data), ._RAS_SDRAM_out(ras_pin), ._CAS_SDRAM_out(cas_pin)
@@ -53,7 +56,7 @@ module tb_video;
         cycle = cycle + 1;
         if ({nr,nc,nw} == 3'b011) begin
             if (row_open || cycle-last_refresh < 6) $fatal(1, "Early ACTIVATE");
-            if (pins[11:0] !== {4'b0,word_id[7:0]}) $fatal(1, "Bad row");
+            if (pins !== {(!stock && word_id[0]),4'b0,word_id[7:0]}) $fatal(1, "Bad row");
             last_act = cycle;
             row_open = 1;
         end

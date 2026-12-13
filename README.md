@@ -76,6 +76,12 @@ be flushed.
 
 - **RAM Size** — 512 KB / 1 MB / 1.5 MB / 2 MB. **Note:** the Lisa needs at least
   1 MB for the Office System; 512 KB is only useful for the boot ROM diagnostics.
+- **XL RAM (3A only)** — experimental MacWorks expansion. Select **3A ROM**,
+  choose **3.875 MB** or **4 MB**, then use **Reset & Apply** and let the
+  memory test finish. Both sizes override RAM Size. **Off** or the H ROM
+  restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15.
+  Guest compatibility and MiSTer hardware operation remain unverified.
+  See the [upgrade roadmap](ROADMAP.md) for the test plan and remaining work.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, 3×, or experimental 4× (~20 MHz).
   The higher speeds also increase the video refresh rate. If you see display
   artifacts or instability at 4×, switch back to 3×.

@@ -8,7 +8,7 @@
 // sequence with a built-in tRCD gap (RAS falls at T0, CAS falls at T2). This
 // controller phase-locks a fixed SDRAM access to that:
 //
-//   RAS falls (T0)  -> ACTIVATE (row = addr[19:8])
+//   RAS falls (T0)  -> ACTIVATE (row = addr[20:8])
 //   CAS falls (T2)  -> READ/WRITE (col = addr[7:0]) with auto-precharge
 //   +CAS_LATENCY+1  -> register read data
 //   Idle slot T2    -> AUTO_REFRESH when due
@@ -17,9 +17,9 @@
 // the SAME code correct at every DOTCK rate (4x: RAS->CAS gap = tRCD; 1x: 8 clk
 // of slack).
 //
-// Address remap: SDRAM row = high word-address bits {A20-17,row_addr}=addr[19:8]
+// Address remap: SDRAM row = high word-address bits {A21-17,row_addr}=addr[20:8]
 // (valid at RAS time); column = low bits col_addr=addr[7:0] (valid at CAS).
-// 2 MB -> 12-bit row + 8-bit column, bank 0. AUTO_REFRESH refreshes all rows.
+// 4 MB -> 13-bit row + 8-bit column, bank 0. AUTO_REFRESH refreshes all rows.
 //
 // Commands are driven DIRECTLY from the state machine (single register stage,
 // same structure as Sorgelig's proven sdram_ctrl), so read data is captured at
@@ -49,7 +49,7 @@ module sdram_lisa
 	// Lisa memory-cycle interface (from SDRAM_Controller_Flat via top/Lisa.sv)
 	input             ras_n,       // Lisa _RAS: falls at T0 (row valid)
 	input             cas_n,       // Lisa _CAS: falls at T2 (col valid)
-	input      [19:0] addr,        // full word address {A20-17,row_addr,col_addr}
+	input      [20:0] addr,        // full word address {A21-17,row_addr,col_addr}
 	input             we,          // 1 = write cycle (_OE_SRAM = ~R_W)
 	input             wrl,         // write low byte  (LDS)
 	input             wrh,         // write high byte (UDS)
@@ -81,7 +81,7 @@ localparam CMD_PRECHARGE    = 3'b010;
 localparam CMD_AUTO_REFRESH = 3'b001;
 localparam CMD_LOAD_MODE    = 3'b000;
 
-wire [11:0] row_bits = addr[19:8];   // valid at RAS time
+wire [12:0] row_bits = addr[20:8];   // valid at RAS time
 wire  [7:0] col_bits = addr[7:0];    // valid at CAS time
 
 // ---- Init / mode FSM (from Sorgelig) ----------------------------------------
@@ -188,7 +188,7 @@ always @(posedge clk) begin
 					acc_pend <= 1'b0;              // consume; begin serving
 					if (ras_fall && speed_4x && !we) begin
 						{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
-						SDRAM_A <= {1'b0, row_bits};
+						SDRAM_A <= row_bits;
 						st <= S_ACT;
 					end else st <= S_ACT_ISSUE;
 				end else if (rfs_pending != 0 && refresh_window) begin
@@ -203,7 +203,7 @@ always @(posedge clk) begin
 			S_ACT_ISSUE: begin
 				{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
 				SDRAM_BA <= 2'b00;
-				SDRAM_A  <= {1'b0, row_bits};        // 13-bit row
+				SDRAM_A  <= row_bits;        // 13-bit row
 				tcnt     <= 0;
 				st       <= S_ACT;
 			end

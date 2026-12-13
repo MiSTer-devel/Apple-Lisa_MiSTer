@@ -29,6 +29,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/usb_keyboard_interface.sv
 set_global_assignment -name VERILOG_FILE rtl/6502.v
 set_global_assignment -name VERILOG_FILE rtl/ALU.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/AM9512_FPU.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lisa_page_latch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPU_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/IOROM_2732.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/IO_RAM_444C_3.sv

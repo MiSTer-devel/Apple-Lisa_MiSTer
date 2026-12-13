@@ -44,14 +44,14 @@ module top(
         output logic _WE_SRAM,
         output logic _UDS_SRAM,
         output logic _LDS_SRAM,
-        output logic [20:1] A_SRAM,
+        output logic [21:1] A_SRAM,
         input logic [15:0] DIN_SRAM,
         output logic [15:0] DOUT_SRAM,
         // RAM-size-inhibited RAS/CAS for the deterministic SDRAM controller.
         output logic _RAS_SRAM,
         output logic _CAS_SRAM,
 
-        input logic [1:0] RAM_SEL,
+        input logic [2:0] RAM_SEL,
 
         inout logic [5:0] ESFLOPPY_COMM_BUS,
         input logic RDA_ESFLOPPY,
@@ -249,7 +249,7 @@ module top(
     logic MREAD;
     logic _CAS;
     logic _RAS;
-    logic A20;
+    logic A20, A21;
     logic _HDER; // Original is open-collector, we're making it a regular logic signal instead that gets muxed here in the top module
     logic _HDER_CPU; // It gets muxed from these
     logic HDER_OE_CPU;
@@ -569,6 +569,7 @@ module top(
         ._CAS(_CAS),
         ._RAS(_RAS),
         .A20(A20),
+        .A21(A21),
         ._HSYNC(_HSYNC),
         ._HDER_in(_HDER),
         ._HDER_out(_HDER_CPU),
@@ -1197,6 +1198,7 @@ module top(
             .A18(A18),
             .A19(A19),
             .A20(A20),
+            .A21(A21),
             .RAM_SEL(RAM_SEL),
             .clk_sys(clk_sys),
         .dotck_en(dotck_en),
