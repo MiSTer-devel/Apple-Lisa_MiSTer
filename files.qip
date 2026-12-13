@@ -43,6 +43,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/RAM_matrix.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/SDRAM_Controller_Flat.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/addressable_latch_LS259.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bootrom_2764.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/cpu_rom_override.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/decoder_2to4.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/decoder_3to8.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/encoder_8to3_LS148.sv

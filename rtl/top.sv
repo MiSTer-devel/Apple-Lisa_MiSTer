@@ -154,6 +154,9 @@ module top(
 
         input logic [1:0] SPEED_SEL,
         input logic CPU_ROM_SEL,
+        output wire [12:0] rom_addr,
+        input wire rom_override,
+        input wire [15:0] rom_data,
         input logic IO_ROM_SEL,
 
         // RTC clock seeding (from Lisa.sv rtc_lisa -> IO_board COP sequencer)
@@ -586,6 +589,7 @@ module top(
         .E_pos_phase(E_pos_phase),
         .E_neg_phase(E_neg_phase),
         .CPU_ROM_SEL(CPU_ROM_SEL),
+        .rom_addr(rom_addr), .rom_override(rom_override), .rom_data(rom_data),
         .VA_overflow(VA_overflow),
         ._clr_vid_clk(_clr_vid_clk),
         .SPEED_SEL(SPEED_SEL),

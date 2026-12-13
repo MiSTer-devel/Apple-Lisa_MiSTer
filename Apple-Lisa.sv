@@ -110,9 +110,9 @@ module emu
     wire [10:0] ps2_key;
     wire [24:0] ps2_mouse;
     wire        dio_download;
-    wire  [7:0] dio_index;
+    wire [15:0] dio_index;
     wire        ioctl_write;
-    wire [24:0] ioctl_addr;
+    wire [26:0] ioctl_addr;
     wire [15:0] ioctl_data;
 
     // HPS SD/disk-image signals. Two virtual drives: slot 0 = ProFile hard
@@ -204,11 +204,21 @@ module emu
         .locked(pll_locked)
     );
 
+    wire rom_loading, rom_override;
+    wire [12:0] rom_addr;
+    wire [15:0] rom_data;
+    cpu_rom_override boot_images (
+        .clk_sys(clk_sys), .download(dio_download), .index_in(dio_index),
+        .wr(ioctl_write), .addr(ioctl_addr), .data(ioctl_data),
+        .loading(rom_loading), .select_3a(status[7]), .cpu_addr(rom_addr),
+        .enabled(rom_override), .cpu_data(rom_data)
+    );
+
     // Reset Generator
     reg n_reset = 0;
     always_ff @(posedge clk_sys) begin
         reg [15:0] rst_cnt;
-        if (!pll_locked || status[0] || buttons[1] || RESET) begin
+        if (!pll_locked || status[0] || buttons[1] || RESET || rom_loading) begin
             rst_cnt <= '1;
             n_reset <= 0;
         end else if (rst_cnt) begin
@@ -961,6 +971,7 @@ module emu
         .SPEED_SEL(status[6:5]),
         .speed_4x(speed_4x),
         .CPU_ROM_SEL(status[7]),
+        .rom_addr(rom_addr), .rom_override(rom_override), .rom_data(rom_data),
         .IO_ROM_SEL(status[8]),
         .usbclk_en(usbclk_en),
 

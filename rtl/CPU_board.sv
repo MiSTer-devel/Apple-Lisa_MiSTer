@@ -99,6 +99,9 @@ module CPU_board(
     output logic E_pos_phase, // A pulse that goes high for two cycle just after the rising edge of E
     output logic E_neg_phase,  // A pulse that goes high for two cycles just after the falling edge of E
     input logic CPU_ROM_SEL, // Selects whether the CPU board uses revision H or 3A boot ROMs (and VSROMs)
+    output wire [12:0] rom_addr,
+    input wire rom_override,
+    input wire [15:0] rom_data,
     output logic VA_overflow, // Goes high during vertical blanking interval (for longer than _VSYNC)
     output logic _clr_vid_clk, // Goes low during horizontal active video (for shorter than _HSYNC)
     input logic [1:0] SPEED_SEL, // The speed selection switches
@@ -299,6 +302,9 @@ module CPU_board(
 
     // Time to do the boot ROMs; this is the OE signal for them
     logic _ROM;
+    assign rom_addr = UA[13:1];
+    assign UD_CPU_in = (!_ROM && rom_override) ? rom_data : 16'bz;
+    wire stock_off = _ROM | rom_override;
 
     // And now we instantiate them; note that we can load ROM files that will be "burnt" into the ROMs during synthesis
     // One ROM connects to the low byte of the UD bus and the other connects to the high byte
@@ -306,28 +312,28 @@ module CPU_board(
     // And we use the CPU_ROM_SEL signal to pick between them
     bootrom_2764 #(.ROM_file("CPU_LOW_H.mem")) low_ROM_H(
         .A(UA[13:1]),
-        ._OE(_ROM | CPU_ROM_SEL), // Use the H ROMs when CPU_ROM_SEL is low
+        ._OE(stock_off | CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[7:0])
     );
 
     bootrom_2764 #(.ROM_file("CPU_HIGH_H.mem")) high_ROM_H(
         .A(UA[13:1]),
-        ._OE(_ROM | CPU_ROM_SEL), // Use the H ROMs when CPU_ROM_SEL is low
+        ._OE(stock_off | CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[15:8])
     );
 
     bootrom_2764 #(.ROM_file("CPU_LOW_3A.mem")) low_ROM_3A(
         .A(UA[13:1]),
-        ._OE(_ROM | ~CPU_ROM_SEL), // Use the 3A ROMs when CPU_ROM_SEL is high
+        ._OE(stock_off | ~CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[7:0])
     );
 
     bootrom_2764 #(.ROM_file("CPU_HIGH_3A.mem")) high_ROM_3A(
         .A(UA[13:1]),
-        ._OE(_ROM | ~CPU_ROM_SEL), // Use the 3A ROMs when CPU_ROM_SEL is high
+        ._OE(stock_off | ~CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[15:8])
     );
