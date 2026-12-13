@@ -8,9 +8,9 @@
 // sequence with a built-in tRCD gap (RAS falls at T0, CAS falls at T2). This
 // controller phase-locks a fixed SDRAM access to that:
 //
-//   RAS falls (T0)  -> +1 clk (row settles) -> ACTIVATE (row = addr[19:8])
+//   RAS falls (T0)  -> ACTIVATE (row = addr[19:8])
 //   CAS falls (T2)  -> READ/WRITE (col = addr[7:0]) with auto-precharge
-//   +CAS_LATENCY    -> register read data
+//   +CAS_LATENCY+1  -> register read data
 //   Idle slot T2    -> AUTO_REFRESH when due
 //
 // Gating READ/WRITE on _CAS actually being low (not a fixed cycle count) makes
@@ -43,6 +43,7 @@ module sdram_lisa
 
 	input             init,        // FPGA-config-done init pulse
 	input             clk,         // clk_sys (81.5 MHz)
+	input             speed_4x,    // synchronized active divider mode
 	input             dotck_en,    // DOTCK strobe (for gap length in dot-cycles)
 
 	// Lisa memory-cycle interface (from SDRAM_Controller_Flat via top/Lisa.sv)
@@ -113,9 +114,10 @@ reg [3:0] rd_cnt = 0;   // clk since READ issued
 reg ras_d = 1, cas_d = 1;
 wire ras_fall = ras_d & ~ras_n;
 wire ras_rise = ~ras_d & ras_n;
-// CAS low for >=2 clk: SDRAM_Controller_Flat latches col_addr ON the _CAS-fall
-// edge (registered, valid the NEXT clk), so only then is the column stable.
-wire cas_low  = ~cas_n & ~cas_d;
+// At 4x, use the forwarded address on the first RAS/CAS sample for
+// reads. ACT at T1 and READ at T3 return data at T6, before the T7
+// load. Writes and slower reads still wait for the latched column.
+wire cas_ready = !cas_n && (!cas_d || (speed_4x && !we));
 
 reg [9:0] rfs_cnt = 0;
 reg [7:0] rfs_pending = 0;   // refreshes owed; burst-drained during idle gaps so
@@ -126,7 +128,7 @@ reg       ref_fire;          // a refresh is being issued this cycle
 // accesses. A fourth high dot (T1) confirms the new slot is idle.
 reg [3:0] rashi = 0;
 
-// Issue only at T2 of an idle eight-dot slot. Even at 3x this leaves
+// Issue only at T2 of an idle eight-dot slot. Even at 4x this leaves
 // six dots before the next T0. A refresh becoming due later must wait
 // for another idle slot or the next video read can miss its T7 load.
 reg [2:0] sphase = 0;
@@ -148,7 +150,7 @@ always @(posedge clk) begin
 	if (!ras_n)          rashi <= 4'd0;                        // access -> reset
 	else if (dotck_en)   rashi <= (rashi < 4'd15) ? rashi + 1'd1 : 4'd15;
 
-	// RAS falls just after T0. With consecutive enables at 3x the
+	// RAS falls just after T0. With consecutive enables at 3x/4x the
 	// edge detector can already be sampling T1, so count that dot too.
 	if (ras_fall)      sphase <= dotck_en ? 3'd1 : 3'd0;
 	else if (dotck_en) sphase <= sphase + 3'd1;
@@ -184,7 +186,11 @@ always @(posedge clk) begin
 				// ended is dropped by the ras_rise clear above.
 				if (ras_fall || (acc_pend && !ras_n)) begin
 					acc_pend <= 1'b0;              // consume; begin serving
-					st <= S_ACT_ISSUE;             // wait 1 clk for row to settle
+					if (ras_fall && speed_4x && !we) begin
+						{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
+						SDRAM_A <= {1'b0, row_bits};
+						st <= S_ACT;
+					end else st <= S_ACT_ISSUE;
 				end else if (rfs_pending != 0 && refresh_window) begin
 					{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_AUTO_REFRESH;
 					ref_fire = 1'b1;
@@ -204,7 +210,7 @@ always @(posedge clk) begin
 
 			S_ACT: begin
 				tcnt <= tcnt + 1'd1;
-				if (cas_low && tcnt >= RASCAS_DELAY-1'd1 && (!we || wrl || wrh)) begin
+				if (cas_ready && tcnt >= RASCAS_DELAY-1'd1 && (!we || wrl || wrh)) begin
 					SDRAM_BA <= 2'b00;
 					// A[12:11]=DQM, A[10:9]=2'b10 (A10=auto-precharge), A[8:0]=col
 					SDRAM_A  <= { (we ? ~{wrh,wrl} : 2'b00), 2'b10, 1'b0, col_bits };

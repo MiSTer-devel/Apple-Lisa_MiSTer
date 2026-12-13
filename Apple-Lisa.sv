@@ -93,7 +93,7 @@ module emu
         "OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
         "-;",
         "O34,RAM Size,512KB,1MB,1.5MB,2MB;",
-        "O56,CPU Speed,1x (5MHz),2x,3x;",
+        "O56,CPU Speed,1x (5MHz),2x,3x,4x (experimental);",
         "O7,CPU ROM,H ROM,3A ROM;",
         "O8,I/O ROM,A8 ROM,40 ROM;",
         "ODE,Screen Color,Paper White,Green CRT,Amber CRT;",
@@ -221,7 +221,7 @@ module emu
     // CLK_VIDEO is the fast master; CE_PIXEL must strobe once per Lisa pixel
     // (DOTCK rate), otherwise the scaler samples 4x too fast and the HPS computes
     // a bogus (1x1) resolution. pixel_ce comes out of the core as dotck_en.
-    wire pixel_ce;
+    wire pixel_ce, speed_4x;
     assign CLK_VIDEO = clk_sys;
     assign CE_PIXEL  = pixel_ce;
 
@@ -579,6 +579,7 @@ module emu
         .init(!pll_locked),
         .clk(clk_sys),
         .dotck_en(pixel_ce),
+        .speed_4x(speed_4x),
 
         .ras_n(_RAS_SRAM),
         .cas_n(_CAS_SRAM),
@@ -943,9 +944,8 @@ module emu
         ._RESET(),
         ._NMISW(1'b1), // NMI switch normally open (high)
 
-        // 4x (== 2'b11) is unstable (memory cycle 1 clk short) — clamp to 3x so a
-        // stale config word or OSD wrap can never select it.
-        .SPEED_SEL(status[6:5] == 2'b11 ? 2'b10 : status[6:5]),
+        .SPEED_SEL(status[6:5]),
+        .speed_4x(speed_4x),
         .CPU_ROM_SEL(status[7]),
         .IO_ROM_SEL(status[8]),
         .usbclk_en(usbclk_en),

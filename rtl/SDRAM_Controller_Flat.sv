@@ -105,7 +105,14 @@ module SDRAM_Controller_Flat(
     // The full SRAM address is made up of A20-A17 from the CPU, plus the latched
     // row and column addresses. Not A16 because that's included in the row/column
     // addresses already (A16-A1).
+`ifdef SIMULATION
     wire [19:0] sram_word_addr = {A20, A19, A18, A17, row_addr, col_addr};
+`else
+    // Forward the same buffered byte being sampled on each strobe.
+    wire [7:0] row_now = (!_RAS && _RAS_prev) ? A : row_addr;
+    wire [7:0] col_now = (!_CAS && _CAS_prev && !_RAS) ? A : col_addr;
+    wire [19:0] sram_word_addr = {A20, A19, A18, A17, row_now, col_now};
+`endif
 
 `ifdef SIMULATION
     logic [15:0] sim_ram[0:(1 << 20) - 1] = '{default:16'b0};

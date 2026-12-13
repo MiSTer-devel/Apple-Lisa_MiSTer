@@ -165,6 +165,7 @@ module top(
         output logic usbclk_en, // ~12MHz usbclk clock-enable (usb runs on clk_sys now)
         input logic clk_sys,  // 81.50016 MHz master clock; all Lisa clocks are divided from this
         input logic pll_locked, // DEBUG (bring-up ISSP): main_pll locked status
+        output wire speed_4x,
         output logic pixel_ce, // DOTCK-rate pixel clock-enable for the MiSTer video scaler (CE_PIXEL)
         output logic dbg_va,   // VA_overflow (high during vertical blanking)
         output logic dbg_clr   // _clr_vid_clk (marks horizontal active start)
@@ -311,6 +312,7 @@ module top(
         .clk_sys(clk_sys),
         .speed_sel(speed_sel_eff),
         .dotck_en(dotck_en_raw),
+        .speed_4x(speed_4x),
         .c16m_en(c16m_en_raw),
         .c5m_en(c5m_en_raw),
         .copck2x_en(copck2x_en),

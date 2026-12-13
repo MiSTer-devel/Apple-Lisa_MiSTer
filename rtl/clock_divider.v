@@ -28,6 +28,7 @@ module clock_divider (
     input  wire        clk_sys,     // 81.50016 MHz master clock
     input  wire [1:0]  speed_sel,   // DOTCK speed select (async; synchronized here)
     output wire        dotck_en,    // DOTCK rising-edge strobe (rate per speed_sel)
+    output wire        speed_4x,    // active divider mode for SDRAM read timing
     output wire        c16m_en,     // 16.300032 MHz strobe
     output wire        c5m_en,      //  5.09376  MHz strobe
     output wire        copck2x_en,  //  7.80     MHz strobe
@@ -50,12 +51,17 @@ module clock_divider (
     // (The old behavioral mux in top.sv had this inverted, which ran the default
     //  1x setting at 80MHz -> 4x-too-fast video. Fixed here.)
     reg [1:0] dcnt = 2'b00;
+    // Change only at the four-clock boundary. All slower rates skip
+    // count 3, so switching into 4x preserves the gap for a pending read.
+    reg [1:0] active_speed = 2'b00;
+    assign speed_4x = (active_speed == 2'b11);
     always @(posedge clk_sys) begin
+        if (dcnt == 2'b11) active_speed <= speed_sel_sync;
         dcnt <= dcnt + 2'b01;
     end
     reg dotck_en_r;
     always @(*) begin
-        case (speed_sel_sync)
+        case (active_speed)
             2'b00:   dotck_en_r = (dcnt == 2'b00);   // 1x -> /4  -> 20.4 MHz
             2'b01:   dotck_en_r = (dcnt[0] == 1'b0); // 2x -> /2  -> 40.75 MHz
             2'b10:   dotck_en_r = (dcnt != 2'b11);   // 3x -> 3/4 -> ~61.1 MHz (irregular; see todo.md)
