@@ -367,13 +367,17 @@ module sony_drive #(
     //                                 TAGS sector s -> [tag_wbase + s*6 .. +5] (12 B)
     // ------------------------------------------------------------------
     wire [9:0] data_offset = image_dc42 ? DC42_DATA_BASE[9:0] : 10'd0;
-    wire [19:0] data_src = {11'd0, data_offset[9:1]} + {1'b0, soff, 8'd0};
-    wire [19:0] tag_src  = {1'b0, tag_base[19:1]} + {7'd0, soff, 2'b00} + {8'd0, soff, 1'b0};
+    // Register the geometry once per load, before either address calculation.
+    // Writeback uses this same base until the cached track is replaced.
+    reg [10:0] cached_sector_base;
+    wire [19:0] data_src = {11'd0, data_offset[9:1]} + {1'b0, cached_sector_base, 8'd0};
+    wire [19:0] tag_src  = {1'b0, tag_base[19:1]} + {7'd0, cached_sector_base, 2'b00}
+                                                + {8'd0, cached_sector_base, 1'b0};
     wire [12:0] data_cnt = {spt, 8'd0};                            // spt*256 data words
     wire [12:0] tag_cnt  = {6'd0, spt, 2'b00} + {7'd0, spt, 1'b0}; // spt*6 tag words
 
     localparam LD_IDLE=4'd0, LD_SETUP=4'd1, LD_REQ=4'd2, LD_STREAM=4'd3, LD_BLKDONE=4'd4,
-               FB_SECTOR=4'd5,
+               FB_SECTOR=4'd5, LD_GEOMETRY=4'd6,
                FB_SETUP=4'd8, FB_RDREQ=4'd9, FB_RDSTR=4'd10, FB_PATCH=4'd11,
                FB_WRREQ=4'd12, FB_WRSTR=4'd13;
     reg [3:0]  ld_state;
@@ -385,7 +389,6 @@ module sony_drive #(
     reg [12:0] dst_wbase;
     reg [6:0]  loaded_track = 7'd127;  // invalid at power-up so the first track loads
     reg        loaded_side;
-    reg [10:0] cached_sector_base;   // first sector of the track in the buffer
     reg        sd_ack_d;
 
     wire [19:0] job_src = (job==1'b0) ? data_src : tag_src;
@@ -474,7 +477,7 @@ module sony_drive #(
                         ld_side  <= drive_side;
                         ld_track <= driveTrack;   // latch the track for this load
                         job      <= 1'b0;
-                        ld_state <= LD_SETUP;
+                        ld_state <= LD_GEOMETRY;
                     end
                 end
 
@@ -599,9 +602,12 @@ module sony_drive #(
                     end
                 end
 
+                LD_GEOMETRY: begin
+                    cached_sector_base <= soff;
+                    ld_state <= LD_SETUP;
+                end
+
                 LD_SETUP: begin
-                    if (!job)
-                        cached_sector_base <= soff;
                     cur_block     <= job_src[19:8];
                     skip_left     <= job_src[7:0];
                     words_written <= 13'd0;
