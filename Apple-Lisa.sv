@@ -110,7 +110,7 @@ module emu
         "-;",
         "P1,Video;",
 `ifdef LISA_TV525
-        "P1OIJ,CRT Filter,Off,Mild,Strong,Adaptive;",
+        "P1OIJ,CRT Filter,Strong,Adaptive,None,Mild;",
 `else
         "P1O9A,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
         "P1OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
@@ -643,7 +643,7 @@ module emu
         .source_ce(pixel_ce), .source_de(tv_de), .source_line(tv_line),
         .source_frame(tv_frame), .source_width(cpu_3a ? 10'd608 : 10'd720),
         .source_height(cpu_3a ? 9'd431 : 9'd364),
-        .source_rgb({vga_r_val,vga_g_val,vga_b_val}), .filter_mode(status[19:18]),
+        .source_rgb({vga_r_val,vga_g_val,vga_b_val}), .filter_mode({~status[19], status[18]}),
         .clk_mem(clk_sys), .inhibit(tv_mem_reset),
         .clk_tv(clk_tv), .reset_tv(tv_reset_pipe[1]),
         .rgb(tv_rgb), .hs(VGA_HS), .vs(VGA_VS),

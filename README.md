@@ -121,7 +121,7 @@ this repository (tested with `ee34d2c`). The normal `Apple-Lisa.qpf` build
 has no TV525 dependency. The CRT build uses a separate 27 MHz PLL and
 reserves DDR bytes `0x21800000–0x21BFFFFF` immediately after the scaler.
 
-For MacWorks XL, select **3A**, **1×**, then **Apply & Reset**. Use a 15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off. The analog output runs at 59.94 fields per second. HDMI scales the same 4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale. Compare Off with Mild, Strong and Adaptive on menu text, horizontal rules and the desktop pattern. Off preserves individual rows.
+For MacWorks XL, select **3A**, **1×**, then **Apply & Reset**. Use a 15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off. The analog output runs at 59.94 fields per second. HDMI scales the same 4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale. Strong is the default. Compare Strong, Adaptive, None and Mild on menu text, horizontal rules and the desktop pattern. None preserves individual rows.
 
 | CPU ROM | Active pixels | Black border on each side | Black rows above / below |
 | --- | --- | --- | --- |
