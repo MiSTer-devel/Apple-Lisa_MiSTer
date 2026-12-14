@@ -19,8 +19,18 @@ module tb_cpu_rom_override;
     );
     cpu_rom_override dut (
         .clk_sys(clk), .download(download), .index_in(idx), .wr(wr),
-        .addr(addr), .data(data), .loading(loading), .select_3a(select_3a),
-        .cpu_addr(cpu_addr), .enabled(enabled), .cpu_data(cpu_data)
+        .addr(addr), .data(data), .loading(loading), .select_bank(select_3a), .manual_bank(select_3a), .read_en(1'b1),
+        .read_addr(cpu_addr), .enabled(enabled), .read_data(cpu_data)
+    );
+
+    reg io_slot = 0;
+    wire io_enabled, io_loading;
+    wire [15:0] io_data;
+    cpu_rom_override #(.BITS(11), .IO(1)) io_dut (
+        .clk_sys(clk), .download(download), .index_in(idx), .wr(wr),
+        .addr(addr), .data(data), .loading(io_loading), .select_bank(io_slot),
+        .manual_bank(io_slot), .read_en(1'b1), .read_addr(cpu_addr[10:0]),
+        .enabled(io_enabled), .read_data(io_data)
     );
 
     task automatic send(input [15:0] value);
@@ -42,16 +52,16 @@ module tb_cpu_rom_override;
         reg [15:0] word_value;
         send('h55); send(index_value); finish_packet();
         send('h53); send(1); finish_packet();
-        if (loading !== expect_load) $fatal(1, "unexpected reset request");
+        if ({io_loading,loading} !== {expect_load && index_value[5:0]==3, expect_load && index_value[5:0]!=3}) $fatal(1, "unexpected reset request");
         for (integer i = 0; i < count; i++) begin
             if (i % 2048 == 0) send('h54);
             word_value = seed ^ i[15:0];
             send({word_value[7:0], word_value[15:8]});
-            if (loading !== expect_load) $fatal(1, "loading changed early");
+            if ({io_loading,loading} !== {expect_load && index_value[5:0]==3, expect_load && index_value[5:0]!=3}) $fatal(1, "loading changed early");
             if (i % 2048 == 2047 || i == count-1) finish_packet();
         end
         send('h53); send(0); finish_packet();
-        if (loading !== 0) $fatal(1, "loading stuck");
+        if ({io_loading,loading} !== 0) $fatal(1, "loading stuck");
     endtask
 
     task automatic check_slot(input bit slot, input bit expected, input [15:0] seed);
@@ -81,7 +91,25 @@ module tb_cpu_rom_override;
         transfer('h00, 8192, 'hffff, 0);
         check_slot(1, 1, 'habcd);
         check_slot(0, 1, 'h1234);
-        $display("PASS CPU ROM overrides");
+        transfer(2, 8192, 'h1020, 1);
+        transfer(2, 8191, 'h9999, 1);
+        check_slot(0, 1, 'h1020);
+        check_slot(1, 1, 'habcd);
+        transfer('h42, 8192, 'h1357, 1);
+        transfer(3, 2048, 'h5678, 1);
+        io_slot = 1;
+        transfer('h43, 2048, 'h3210, 1);
+        transfer(3, 2049, 'haaaa, 1);
+        for (integer j = 0; j < 4096; j++) begin
+            io_slot = j[11];
+            cpu_addr = j[10:0];
+            @(negedge clk);
+            if (!io_enabled || io_data !== ((io_slot ? 16'h3210 : 16'h5678) ^ cpu_addr))
+                $fatal(1, "I/O word %d", j);
+        end
+        check_slot(0, 1, 'h1020);
+        check_slot(1, 1, 'h1357);
+        $display("PASS automatic and manual CPU and I/O overrides");
         $finish;
     end
 endmodule

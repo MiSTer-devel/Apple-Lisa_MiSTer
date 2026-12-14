@@ -158,6 +158,10 @@ module top(
         input wire rom_override,
         input wire [15:0] rom_data,
         input logic IO_ROM_SEL,
+        output wire [11:0] io_addr,
+        output wire io_read,
+        input wire [15:0] io_data,
+        input wire io_override,
 
         // RTC clock seeding (from Lisa.sv rtc_lisa -> IO_board COP sequencer)
         input  logic [63:0] rtc_nibbles,
@@ -1191,6 +1195,7 @@ module top(
         .dotck_en(dotck_en),
         .VC(VC),
         .IO_ROM_SEL(IO_ROM_SEL),
+        .io_addr(io_addr), .io_read(io_read), .io_data(io_data), .io_override(io_override),
         // RTC clock seeding
         .rtc_nibbles(rtc_nibbles),
         .rtc_valid(rtc_valid),

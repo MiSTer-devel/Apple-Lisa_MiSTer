@@ -113,6 +113,10 @@ module IO_board(
     output logic [2:0] VC, // 3-bit volume control for the external speaker amp
     
     input logic IO_ROM_SEL, // Selects whether the I/O board uses ROM revision A8 or 40
+    output wire [11:0] io_addr,
+    output wire io_read,
+    input wire [15:0] io_data,
+    input wire io_override,
 
     // RTC clock seeding: at boot, before the auto power-on press, a small
     // sequencer drives the real COP421 with the clock-set command sequence so
@@ -207,11 +211,13 @@ module IO_board(
     logic _FDC_RAM_CS_processed;
     logic [7:0] ROM_out;
     logic _IOROM_CE;
+    assign io_addr = MA_unlatched[11:0];
+    assign io_read = fdc_phi;
 
     always_comb begin
         if (!_IOROM_CE) begin
             // If the ROM is selected, then put its data on the bus
-            FD_in = ROM_out;
+            FD_in = io_override ? (MA[0] ? io_data[7:0] : io_data[15:8]) : ROM_out;
         end else if (!_FDC_RAM_CS_processed) begin
             // If the RAM is selected, then do the same for it
             FD_in = RD_out;

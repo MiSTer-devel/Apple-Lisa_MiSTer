@@ -18,7 +18,7 @@ module tb_sony_rom;
         .clk(clk), .A(addr[3:1]), .D(addr[0]), ._G(addr[15:4] != 12'h040),
         ._CLR(!reset), .Q(latch));
     sony_drive drive(
-        .clk_sys(clk), .reset(reset), .drive800k(upgrade),
+        .clk_sys(clk), .reset(reset), .twiggy(1'b0), .drive800k(upgrade),
         .PH(latch[3:0]), .HDS(!latch[4]), ._DR0(1'b0), ._DR1(1'b1),
         .MT0(1'b0), .MT1(1'b0), .WRD(1'b0), ._WRQ(1'b1), .rda_serial(rda),
         .img_mounted(1'b0), .img_size(64'd0), .img_readonly(1'b0),

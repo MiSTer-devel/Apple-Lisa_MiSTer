@@ -4,18 +4,8 @@
  On-the-fly 6-and-2 GCR track encoder for the Apple Sony 3.5" 400K drive.
 
  Ported from MacPlus_MiSTer/rtl/floppy_track_encoder.v (refs/MacPlus_MiSTer).
- Only cosmetic changes for M0: module renamed so it can live alongside the
- Lisa core and be adapted for Lisa 524-byte (12-tag + 512-data) sectors in a
- later milestone (M4). The GCR nibbler, sync/address/data-field structure, the
- Sony byte table and the per-zone sector counts are unchanged from the proven
- MacPlus implementation.
-
- M4 TODO (see plan): widen the data field from 512 -> 524 bytes so the 12 Lisa
- tag bytes are encoded ahead of the 512 data bytes (Lisa REQUIRES real tags),
- extend the STATE_DATA terminal count 683 -> 699 and the 683-4 strobe guards,
- and re-base `addr` onto the per-track buffer (sector*524 + src index).
-
- encode a full floppy track from raw sector data on the fly
+ Both mechanisms use 6-and-2 encoding for 12 tag bytes and 512 data bytes.
+ The drive supplies the sector count and track buffer for the selected side.
  */
 
 /* verilator lint_off UNUSED */
@@ -30,13 +20,15 @@ module sony_gcr_encoder (
 
    input 			side,
    input 			sides,
+   input twiggy,
+   input [4:0] spt,
    input [6:0] 	track, // current track
 
    // Source byte selectors -> sony_drive maps these to the per-track buffer.
    // src_offset runs 0..523 within a 524-byte Lisa sector: 0..11 = tags,
    // 12..523 = data. (The MacPlus reference emitted a whole-image byte address;
    // here sony_drive owns the buffer layout so it can place tags + data.)
-   output [3:0] 	o_sector,
+   output [4:0] 	o_sector,
    output [9:0] 	o_srcoff,
    input [7:0] 	idata,
 
@@ -48,23 +40,11 @@ module sony_gcr_encoder (
    assign o_srcoff = src_offset;
    assign o_sync   = (state == STATE_SYN0) || (state == STATE_SYN1);
 
-   // number of sectors on current track
-   wire [3:0] spt =
-	      (track[6:4] == 3'd0)?4'd12: // track  0 - 15
-	      (track[6:4] == 3'd1)?4'd11: // track 16 - 31
-	      (track[6:4] == 3'd2)?4'd10: // track 32 - 47
-	      (track[6:4] == 3'd3)?4'd9:  // track 48 - 63
-	      4'd8;                       // track 64 - ...
-
-   // (soff/track-offset math removed: sony_drive now owns the per-track buffer
-   //  addressing via o_sector/o_srcoff, so the encoder no longer computes a
-   //  whole-image address. spt is still used for the sector interleave below.)
-
-   // parts of an address block
-   wire [5:0] sec_in_tr = {2'b00, sector};
+   wire [4:0] half_track = (spt + 5'd1) >> 1;
+   wire [5:0] sec_in_tr = {1'b0, sector};
    wire [5:0] track_low = track[5:0];
-   wire [5:0] track_hi = { side, 4'b0000, track[6] };
-   wire [5:0] format = { sides, 5'h2 };          // double sided = 22, single sided = 2
+   wire [5:0] track_hi = twiggy ? {5'b0, side} : { side, 4'b0000, track[6] };
+   wire [5:0] format = twiggy ? 6'h01 : { sides, 5'h2 };          // double sided = 22, single sided = 2
    wire [5:0] checksum = track_low ^ sec_in_tr ^ track_hi ^ format;
 
    // data input to the sony encoder during address block
@@ -253,13 +233,13 @@ wire [5:0] nib_out =
 // count bytes per sector
 reg [3:0]  state;
 reg [9:0]  count;
-reg [3:0]  sector;
+reg [4:0]  sector;
 reg [9:0] src_offset;
 always @(posedge clk or posedge rst) begin
 	if(rst) begin
 		count <= 10'd0;
 		state <= STATE_SYN0;
-		sector <= 4'd0;
+		sector <= 5'd0;
 	   src_offset <= 10'd0;
 	end else if(ready) begin
 		count <= count + 10'd1;
@@ -349,9 +329,16 @@ always @(posedge clk or posedge rst) begin
 				   src_offset <= 10'd0;
 
 					// interleave of 2
-					if((sector == spt-4'd2) ||
-						(sector == spt-4'd1))   sector <= { 3'd0, !sector[0] };
-					else						      sector <= sector + 4'd2;
+					if (twiggy) begin
+                        // Alternate the two halves, e.g. 0,11,1,12,...,10,21.
+                        if (sector < half_track)
+                            sector <= (sector + half_track == spt) ? 5'd0 : sector + half_track;
+                        else
+                            sector <= (sector - half_track + 1 == half_track) ? 5'd0 :
+                                      sector - half_track + 5'd1;
+                    end else if ((sector == spt-5'd2) ||
+                                 (sector == spt-5'd1)) sector <= {4'd0, !sector[0]};
+                    else sector <= sector + 5'd2;
 				end
 			end
 		endcase

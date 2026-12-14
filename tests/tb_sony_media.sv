@@ -22,7 +22,7 @@ module tb_sony_media;
     integer checks, before_rd, before_wr;
 
     sony_drive dut (
-        .clk_sys(clk), .reset(reset), .drive800k(upgrade), .PH(ph), .HDS(hds),
+        .clk_sys(clk), .reset(reset), .twiggy(1'b0), .drive800k(upgrade), .PH(ph), .HDS(hds),
         .MT0(1'b0), .MT1(1'b0), ._DR0(1'b0), ._DR1(1'b1),
         .WRD(1'b0), ._WRQ(1'b1), .rda_serial(rda),
         .img_mounted(mount), .img_size(size), .img_readonly(readonly),
@@ -87,7 +87,7 @@ module tb_sony_media;
             before_rd = reads;
             before_wr = writes;
             test_track = track;
-            force dut.driveTrack = test_track;
+            force dut.sony_track = test_track;
             mount_image(n, salt, wp);
             if (!present || dut.wprot !== wp) $fatal(1, "mount status");
             wait (dut.loaded_track == track && dut.cache_hit);
@@ -136,7 +136,7 @@ module tb_sony_media;
                 end
             end
             checks = checks + 1;
-            release dut.driveTrack;
+            release dut.sony_track;
         end
     endtask
 
@@ -144,7 +144,7 @@ module tb_sony_media;
         reg [6:0] test_track;
         begin
             test_track = 79;
-            force dut.driveTrack = test_track;
+            force dut.sony_track = test_track;
             mount_image(409600, 8, 0);
             wait (dut.loaded_track == 79);
             @(negedge clk);
@@ -153,7 +153,7 @@ module tb_sony_media;
             dut.wr_dirty = 12'd1;
             dut.wr_settle = 20'd32;
             test_track = 0;
-            force dut.driveTrack = test_track;
+            force dut.sony_track = test_track;
             wait (writes > before_wr);
             if (lba != 792 || reads != before_rd)
                 $fatal(1, "dirty track must write before next track load");
@@ -161,7 +161,7 @@ module tb_sony_media;
             @(negedge clk);
             if (dut.wr_dirty != 0 || writes != before_wr + 1 || reads != before_rd + 12)
                 $fatal(1, "dirty seek left pending or duplicate I/O");
-            release dut.driveTrack;
+            release dut.sony_track;
         end
     endtask
 
@@ -179,7 +179,7 @@ module tb_sony_media;
         reg [6:0] test_track;
         begin
             test_track = 0;
-            force dut.driveTrack = test_track;
+            force dut.sony_track = test_track;
             mount_image(n, 13, 0);
             base = 0;
             for (t = 0; t < 80; t++) begin
@@ -187,7 +187,7 @@ module tb_sony_media;
                 for (side = 0; side < 2; side++) begin
                     if (t%16 == 0 || t%16 == 15) begin
                         test_track = t;
-                        force dut.driveTrack = test_track;
+                        force dut.sony_track = test_track;
                         select_head(side);
                         wait (dut.cache_hit && !dut.stream_reset);
                         @(negedge clk);
@@ -241,7 +241,7 @@ module tb_sony_media;
             if ({image[pos-1],image[pos-2]} !== 16'h1357 ||
                 (n == 838484 && {image[n-1],image[n-2]} !== 16'h2468))
                 $fatal(1, "upper writeback");
-            release dut.driveTrack;
+            release dut.sony_track;
         end
     endtask
 

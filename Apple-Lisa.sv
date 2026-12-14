@@ -8,6 +8,7 @@ module emu
 	`include "sys/emu_ports.vh"
 );
 
+    reg twiggy = 0, cpu_3a = 0;
     wire  [5:0] CONT_core;
 
     assign ADC_BUS  = 'Z;
@@ -80,8 +81,8 @@ module emu
     // stretch the H ROM picture to ~2:1. ar 1..3 map to video_freak's
     // Full Screen / ARC1 / ARC2 codes (ARX 1..3, ARY 0).
     wire [1:0] ar = status[10:9];
-    wire [11:0] ar_nx = status[7] ? 12'd608 : 12'd4;
-    wire [11:0] ar_ny = status[7] ? 12'd431 : 12'd3;
+    wire [11:0] ar_nx = cpu_3a ? 12'd608 : 12'd4;
+    wire [11:0] ar_ny = cpu_3a ? 12'd431 : 12'd3;
     video_freak video_freak
     (
         .*,
@@ -100,23 +101,30 @@ module emu
     localparam CONF_STR = {
         "Apple-Lisa;UART19200:9600:4800:2400:1200:300;",
         "-;",
-        "S0,IM*VHD,Mount Hard Disk;",
-        "S1,IM*DC*DSK,Mount Floppy;",
+        "S0,IM*VHD,HDD;",
+        "H0S1,IM*DC*DSK,Floppy (Sony);",
+        "h0S1,DC*IM*DSK,Floppy (Twiggy);",
         "-;",
+        "D2O34,RAM Size,512KB,1MB,1.5MB,2MB;",
+        "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
+        "-;",
+        "P1,Video;",
 `ifdef LISA_TV525
-        "OIJ,CRT Filter,Off,Mild,Strong,Adaptive;",
+        "P1OIJ,CRT Filter,Off,Mild,Strong,Adaptive;",
 `else
-        "O9A,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-        "OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+        "P1O9A,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
+        "P1OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 `endif
-        "-;",
-        "O34,RAM Size,512KB,1MB,1.5MB,2MB;",
-        "O56,CPU Speed,1x (5MHz),2x,3x,4x (experimental);",
-        "O7,CPU ROM,H ROM,3A ROM;",
-        "OFG,XL RAM (3A only),Off,3.875MB,4MB;",
-        "O8,I/O ROM,A8 ROM,40 ROM;",
-        "OH,Sony Drive,400K,800K (experimental);",
-        "ODE,Screen Color,Paper White,Green CRT,Amber CRT;",
+        "P1ODE,Monitor,Paper White,Green CRT,Amber CRT;",
+        "P2,Advanced;",
+        "P2O7,CPU ROM,H,3A;",
+        "P2F2,ROMBIN,Load CPU ROM;",
+        "P2-;",
+        "P2O8,I/O ROM,A8 (Sony),40 (Twiggy);",
+        "P2F3,ROMBIN,Load I/O ROM;",
+        "P2-;",
+        "D1P2OFG,XL RAM,Off,3.875MB,4MB;",
+        "D0P2OH,Sony Drive,400K,800K;",
         "-;",
         "R0,Apply & Reset;",
         "v,0;",
@@ -124,7 +132,7 @@ module emu
     };
 
     // OSD Control Status register
-    wire [31:0] status;
+    wire [127:0] status;
     wire  [1:0] buttons;
     wire [10:0] ps2_key;
     wire [24:0] ps2_mouse;
@@ -135,7 +143,7 @@ module emu
     wire [15:0] ioctl_data;
 
     // HPS SD/disk-image signals. Two virtual drives: slot 0 = ProFile hard
-    // disk, slot 1 = Sony floppy. hps_io makes the per-slot signals arrays /
+    // disk, slot 1 = Sony or Twiggy floppy. hps_io makes the per-slot signals arrays /
     // vectors of width VDNUM; the buff_addr/dout/wr bus is shared.
     wire [31:0] sd_lba[2];
     wire  [1:0] sd_rd;
@@ -156,6 +164,8 @@ module emu
 
         .buttons(buttons),
         .status(status),
+        // Mask bits 2..0: XL RAM active, H ROM selected, Twiggy selected.
+        .status_menumask({13'd0, status[7] && (^status[16:15]), !status[7], status[8]}),
 
         .sd_lba(sd_lba),
         .sd_rd(sd_rd),
@@ -223,21 +233,32 @@ module emu
         .locked(pll_locked)
     );
 
-    wire rom_loading, rom_override;
+    wire rom_loading, rom_override, io_loading, io_override;
+    wire [11:0] io_addr;
+    wire [15:0] io_data;
+    wire io_read;
+    cpu_rom_override #(.BITS(11), .IO(1)) io_images (
+        .clk_sys(clk_sys), .download(dio_download), .index_in(dio_index),
+        .wr(ioctl_write), .addr(ioctl_addr), .data(ioctl_data),
+        .loading(io_loading), .select_bank(twiggy), .manual_bank(status[8]),
+        .read_addr(io_addr[11:1]),
+        .read_en(io_read), .enabled(io_override), .read_data(io_data)
+    );
     wire [12:0] rom_addr;
     wire [15:0] rom_data;
     cpu_rom_override boot_images (
         .clk_sys(clk_sys), .download(dio_download), .index_in(dio_index),
         .wr(ioctl_write), .addr(ioctl_addr), .data(ioctl_data),
-        .loading(rom_loading), .select_3a(status[7]), .cpu_addr(rom_addr),
-        .enabled(rom_override), .cpu_data(rom_data)
+        .loading(rom_loading), .select_bank(cpu_3a), .manual_bank(status[7]),
+        .read_addr(rom_addr), .read_en(1'b1),
+        .enabled(rom_override), .read_data(rom_data)
     );
 
     // Reset Generator
     reg n_reset = 0;
     always_ff @(posedge clk_sys) begin
         reg [15:0] rst_cnt;
-        if (!pll_locked || status[0] || buttons[1] || RESET || rom_loading) begin
+        if (!pll_locked || status[0] || buttons[1] || RESET || rom_loading || io_loading) begin
             rst_cnt <= '1;
             n_reset <= 0;
         end else if (rst_cnt) begin
@@ -247,11 +268,13 @@ module emu
         end
     end
 
-    // Apply capacity changes only during reset, never mid-access. Preserve
+    // Apply ROM, drive and capacity changes only during reset, never mid-access. Preserve
     // saved O34 choices for H ROM and when the XL override is off.
     logic [2:0] ram_size;
     always_ff @(posedge clk_sys) begin
         if (!n_reset) begin
+            twiggy <= status[8];
+            cpu_3a <= status[7];
             case ({status[7], status[16:15]})
                 3'b101: ram_size <= 3'd4; // 3A, top 128 KiB absent
                 3'b110: ram_size <= 3'd5; // 3A, full 4 MiB
@@ -358,7 +381,7 @@ module emu
     // 215 for H, 183 for 3A. An origin of 144 (H) or 112 (3A) puts the line
     // origin in the blanking gap and both pictures at buffer index 71.
     reg mode_3a = 1'b0;
-    always_ff @(posedge clk_sys) mode_3a <= status[7];
+    always_ff @(posedge clk_sys) mode_3a <= cpu_3a;
 
     wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd71 : vid_src[10:0];
     wire [10:0] origin_def  = mode_3a ? 11'd112 : 11'd144;
@@ -618,8 +641,8 @@ module emu
     tv525_pipeline #(.FILTER_ENABLE(1)) crt_tv (
         .clk_source(clk_sys), .source_reset(!n_reset || tv_mem_reset),
         .source_ce(pixel_ce), .source_de(tv_de), .source_line(tv_line),
-        .source_frame(tv_frame), .source_width(status[7] ? 10'd608 : 10'd720),
-        .source_height(status[7] ? 9'd431 : 9'd364),
+        .source_frame(tv_frame), .source_width(cpu_3a ? 10'd608 : 10'd720),
+        .source_height(cpu_3a ? 9'd431 : 9'd364),
         .source_rgb({vga_r_val,vga_g_val,vga_b_val}), .filter_mode(status[19:18]),
         .clk_mem(clk_sys), .inhibit(tv_mem_reset),
         .clk_tv(clk_tv), .reset_tv(tv_reset_pipe[1]),
@@ -883,13 +906,13 @@ module emu
         .img_size(img_size)
     );
 
-    // ---- Sony 3.5" floppy drive (slot 1) ------------------------------
+    // ---- Sony or lower Twiggy drive (slot 1) ------------------------------
     // Attaches to the Lisa FDC's internal (ESFLOPPY) drive boundary exposed by
     // top.sv. In Sony mode (IO_ROM_SEL=status[8]=0, FLOPPY_SRC=0) top ties
     // RDA==SNS to the single wire flp_rda that this drive drives.
     wire [3:0] flp_PH;
     wire       flp_HDS, flp_MT0, flp_MT1, flp_DR0n, flp_DR1n, flp_WRD, flp_WRQn, flp_PWM;
-    wire       flp_rda;
+    wire       flp_rda, flp_sns;
     wire       flp_disk_present;
 
     sony_drive sony_i (
@@ -897,6 +920,7 @@ module emu
         .reset(!n_reset),
 
         // drive-mechanism boundary (from top.sv ESFLOPPY outputs)
+        .twiggy(twiggy), .sns(flp_sns),
         .drive800k(status[17] && !status[8]),
         .PH(flp_PH),
         .HDS(flp_HDS),
@@ -1010,12 +1034,12 @@ module emu
         ._RAS_SRAM(_RAS_SRAM),
         ._CAS_SRAM(_CAS_SRAM),
 
-        // Floppy: internal Sony drive (sony_drive), attached via ESFLOPPY.
+        // Floppy: internal Sony or Twiggy drive, attached via ESFLOPPY.
         .RAM_SEL(ram_size),
         .ESFLOPPY_COMM_BUS(),
         .RDA_ESFLOPPY(flp_rda),   // drive -> Lisa (RDA == SNS in Sony mode)
-        .WRD_ESFLOPPY(flp_WRD),   // Lisa -> drive (write, unused read-only)
-        .SNS_ESFLOPPY(1'b1),      // unused: top re-derives SNS from RDA in Sony mode
+        .WRD_ESFLOPPY(flp_WRD),   // Lisa -> drive
+        .SNS_ESFLOPPY(flp_sns),
         ._WRQ_ESFLOPPY(flp_WRQn),
         .HDS_ESFLOPPY(flp_HDS),
         .PH_ESFLOPPY(flp_PH),
@@ -1102,9 +1126,10 @@ module emu
 
         .SPEED_SEL(status[6:5]),
         .speed_4x(speed_4x),
-        .CPU_ROM_SEL(status[7]),
+        .CPU_ROM_SEL(cpu_3a),
         .rom_addr(rom_addr), .rom_override(rom_override), .rom_data(rom_data),
-        .IO_ROM_SEL(status[8]),
+        .IO_ROM_SEL(twiggy),
+        .io_addr(io_addr), .io_read(io_read), .io_data(io_data), .io_override(io_override),
         .usbclk_en(usbclk_en),
 
         // RTC clock seeding: packet + trigger down, seed-complete back up

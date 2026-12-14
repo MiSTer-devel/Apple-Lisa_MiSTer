@@ -241,6 +241,7 @@ module simtop(
         .SPEED_SEL(2'b00),
         .CPU_ROM_SEL(1'b0),
         .rom_addr(), .rom_override(1'b0), .rom_data(16'd0),
+        .io_addr(), .io_read(), .io_data(16'd0), .io_override(1'b0),
         .IO_ROM_SEL(1'b0)
     );
 

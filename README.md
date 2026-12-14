@@ -44,7 +44,7 @@ when the Lisa failed" disk‑check dialog on the next boot.
 ### Mounting a ProFile disk
 
 ProFile images live in `/media/fat/games/Apple-Lisa/` and are
-**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes), named `.img`, `.image` or `.vhd`. Mount one from the OSD (`Mount Hard Disk`), or auto‑mount at launch with an `.mgl` file:
+**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes), named `.img`, `.image` or `.vhd`. Mount one from the OSD (`HDD`), or auto‑mount at launch with an `.mgl` file:
 
 ```xml
 <mistergamedescription>
@@ -56,12 +56,12 @@ ProFile images live in `/media/fat/games/Apple-Lisa/` and are
 ### Mounting a floppy disk (Sony 400K or experimental 800K)
 
 By default the core emulates the Lisa's internal **Sony 400K 3.5″ floppy drive** (slot `S1`,
-`Mount Floppy` in the OSD). **Both reading and writing work** — you can boot from
+`Floppy (Sony)` in the OSD). **Both reading and writing work** — you can boot from
 a floppy and save documents to one from the Office System desktop; writes are
 flushed back to the disk image on the SD card.
 
 The drive accepts **400K raw sector images** (409,600 bytes) and **400K Disk Copy 4.2**
-images (409,684 bytes without tags or 419,284 bytes with tags). Use `Mount Floppy`
+images (409,684 bytes without tags or 419,284 bytes with tags). Use `Floppy (Sony)`
 to open `.dc42`, `.dc`, `.image`, `.img` or `.dsk` files. Raw images have no place to
 store the Lisa's sector tags. The drive supplies zeroes for those tags, so use
 tagged Disk Copy 4.2 for Lisa disks that depend on them.
@@ -75,17 +75,41 @@ onto it. As with the ProFile, let the drive settle after a save and power down
 cleanly with `F11`: a sector written immediately before an abrupt eject may not
 be flushed.
 
+### Mounting a Twiggy disk (experimental)
+
+Choose **Advanced → I/O ROM → 40 (Twiggy)** and **Apply & Reset**.
+Use **Floppy (Twiggy)** to mount a copy of a Lisa 1 disk in the lower drive
+(slot `S1`). The upper drive is empty. Return to **A8 (Sony)** for 3.5-inch disks.
+
+Prefer a tagged Disk Copy 4.2 image (891,932 bytes, or 892,928 with archive
+padding). The core also recognizes 871,424-byte raw and 871,508-byte tagless
+Disk Copy images by size. Both store 851 sectors on side 0 followed by 851
+on side 1. Tagless images cannot preserve Lisa metadata. Use preformatted
+copies only. Guest boot and writes still need hardware testing.
+
 ### OSD options
+
+**Video** contains the display controls. **Advanced** contains firmware,
+XL memory and Sony drive options. Use **Apply & Reset** after changing ROM,
+RAM or drive selections.
+
+**Load CPU ROM** accepts a combined 16 KiB image in 68000 byte order.
+**Load I/O ROM** accepts a 4 KiB image. Select the target revision first,
+then load a `.rom` or `.bin` file. Loading resets the machine and replaces
+only that bank until the core is reloaded. The core checks transfer length
+in 16-bit words. It cannot identify the firmware revision or detect a
+missing final byte if the host pads it.
+
 
 - **RAM Size** — 512 KB / 1 MB / 1.5 MB / 2 MB. **Note:** the Lisa needs at least
   1 MB for the Office System; 512 KB is only useful for the boot ROM diagnostics.
-- **XL RAM (3A only)** — experimental MacWorks expansion. Select **3A ROM**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified. See the [upgrade roadmap](ROADMAP.md) for the test plan and remaining work.
+- **XL RAM** (3A only) — experimental MacWorks expansion. Select **3A**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified. See the [upgrade roadmap](ROADMAP.md) for the test plan and remaining work.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, 3×, or experimental 4× (~20 MHz).
   The higher speeds also increase the video refresh rate. If you see display
   artifacts or instability at 4×, switch back to 3×.
 - **Aspect Ratio / Scale** — standard MiSTer scaler options. "Original" gives the Lisa's ~4:3 screen for 720×364, or square pixels for 608×431.
 - **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
-- **Screen Color** — paper‑white, green, or amber CRT emulation.
+- **Monitor** — paper‑white, green, or amber CRT emulation.
 
 ### Experimental 480i CRT build
 
@@ -94,7 +118,7 @@ this repository (tested with `ee34d2c`). The normal `Apple-Lisa.qpf` build
 has no TV525 dependency. The CRT build uses a separate 27 MHz PLL and
 reserves DDR bytes `0x21800000–0x21BFFFFF` immediately after the scaler.
 
-For MacWorks XL, select **3A ROM**, **1×**, then **Apply & Reset**. Use a 15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off. The analog output runs at 59.94 fields per second. HDMI scales the same 4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale. Compare Off with Mild, Strong and Adaptive on menu text, horizontal rules and the desktop pattern. Off preserves individual rows.
+For MacWorks XL, select **3A**, **1×**, then **Apply & Reset**. Use a 15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off. The analog output runs at 59.94 fields per second. HDMI scales the same 4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale. Compare Off with Mild, Strong and Adaptive on menu text, horizontal rules and the desktop pattern. Off preserves individual rows.
 
 | CPU ROM | Active pixels | Black border on each side | Black rows above / below |
 | --- | --- | --- | --- |
