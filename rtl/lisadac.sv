@@ -118,18 +118,9 @@ module lisadac #(
     logic [7:0] rom_q;
     always_ff @(posedge clk_sys) rom_q <= rom[A[11:1]];
 
-    // 6116 SRAM (U2): one port for the 68000 path, one for the Z80.
-    logic [7:0] sram [0:2047];
-    initial for (int i = 0; i < 2048; i++) sram[i] = 8'h00;
-    logic [7:0] sram_68k_q;
-    wire        sram_68k_we = xfer & ~READ & ~_UDS;
-    always_ff @(posedge clk_sys) begin
-        if (sram_68k_we)
-            sram[A[11:1]] <= BD_in[15:8];
-        sram_68k_q <= sram[A[11:1]];
-    end
-
-    assign BD_out = {sram_68k_q, _LDS ? 8'hFF : rom_q};
+    // The 6116 SRAM (U2) sits on the Z80's bus; it is below, after the Z80.
+    logic [7:0] sram_q;
+    assign BD_out = {sram_q, _LDS ? 8'hFF : rom_q};
 
     // ----------------------------------------------------------------------
     // Z80 (U10)
@@ -166,14 +157,22 @@ module lisadac #(
     wire z_bus = z80_reset_n & busak_n;
     wire z_mem = z_bus & ~mreq_n;
 
-    logic [7:0] sram_z_q;
+    // 6116 SRAM (U2): one RAM on the Z80's bus, as on the card. While the
+    // 68000's buffers are open (xfer) they drive that bus: the Z80 is then
+    // in reset or has granted it. Otherwise the Z80 addresses it.
+    logic [7:0]  sram [0:2047];
+    initial for (int i = 0; i < 2048; i++) sram[i] = 8'h00;
+    wire  [10:0] sram_a  = xfer ? A[11:1] : z_a[10:0];
+    wire  [7:0]  sram_d  = xfer ? BD_in[15:8] : z_do;
+    wire         sram_we = xfer ? (~READ & ~_UDS)
+                                : (z_mem & ~z_a[15] & ~wr_n);
     always_ff @(posedge clk_sys) begin
-        if (z_mem && !z_a[15] && !wr_n)
-            sram[z_a[10:0]] <= z_do;
-        sram_z_q <= sram[z_a[10:0]];
+        if (sram_we)
+            sram[sram_a] <= sram_d;
+        sram_q <= sram[sram_a];
     end
     // A15 = 1 selects nothing on the data bus; it floats high.
-    assign z_di = z_a[15] ? 8'hFF : sram_z_q;
+    assign z_di = z_a[15] ? 8'hFF : sram_q;
 
     // Volume latch (U13A/B, U8B): D2-D0 taken at the end of any A15 memory
     // cycle that does not coincide with a 68000 access to this slot. Lisa
