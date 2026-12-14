@@ -2,21 +2,23 @@
 
 **Start with the two floppy failures below.** Hardware reports confirm that
 4× worked during floppy loads and all ProFiles tried booted, including
-UniPlus+, Workshop and an existing Office System installation. The exact
-build, ROM overrides and speed for each guest were not recorded. Fresh
-installs and write persistence remain separate checks.
+UniPlus+, Workshop and Office System. A complete five-disk Office System
+installation also succeeded. The exact build, ROM overrides and speed for
+each guest were not recorded.
 
 ## Open hardware failures
 
 ### 1. Twiggy starts reading Office System I, then displays 39
 
-- [ ] With stock H, I/O ROM 40 and **5 MHz**, choose **Apply & Reset**.
-      Check the displayed ROM pair. Mount a copy of `t001_Office_System_I.dc42`
-      as **Floppy (Twiggy)** and select the **lower** drive (Alt+2).
-      Time from drive selection to the error. Photograph the icon and number.
-- [ ] Repeat with a different bootable Twiggy disk if available. The local
-      `t001.dc42` and `t001_Office_System_I.dc42` have identical data and tags.
-      If 5 MHz works, change only speed and repeat at 20 MHz.
+The reported delay was roughly two minutes. Rev H allows about 15 seconds
+for command acceptance and two minutes for the floppy interrupt (FDIR) at
+stock speed. The timing suggests checking completion first. Insertion also
+has a two-minute limit, so elapsed time alone cannot identify the failing step.
+
+- [ ] Trace the lower-drive boot of `t001_Office_System_I.dc42` at H/40,
+      5 MHz. Check that the controller sees insertion and takes the read
+      command. Follow serial data, FDIR and the bit Rev H polls (VIA PB4).
+      The local `t001.dc42` contains the same data and tags.
 
 [Apple’s boot ROM manual, Appendix A](https://mirrors.apple2.org.za/www.bitsavers.org/pdf/apple/lisa/Lisa_Boot_ROM_Manual_V1.3_Feb84.pdf#page=22)
 lists 39 as a disk controller timeout. Rev H’s `SETTYPE` recognizes ROM
@@ -27,34 +29,27 @@ shift register and P6A, so it cannot establish that a guest read completes.
 ### 2. LisaWrite Dictionary fails on the second disk
 
 The application and paper example copied successfully from a matching set.
-The Dictionary copy started but the second disk was rejected. The exact
-message is unknown.
+The Dictionary copy started but the second disk was rejected. The failure
+recurred. The exact message is unknown. The five-disk LOS install already
+demonstrated successful disk changes, so focus on this copy operation.
 
-- [ ] Use a disposable copy of the same LOS installation and the same
-      matched pair. Select H, A8, Sony 400K and 5 MHz. First mount disk 2
-      by itself. Record whether LOS recognizes it and can open its window.
-      Eject it through LOS before mounting disk 1.
-- [ ] Start the Dictionary copy. At the request for disk 2, note whether
-      disk 1 ejects automatically. Wait for eject and idle, insert disk 2
-      through **Floppy (Sony)** and capture the exact prompt or error.
-      Record whether the new disk appears, and whether a retry succeeds.
-- [ ] If only the mid-copy change fails, try a second multi-disk operation
-      such as Workshop 1 → 2 on a fresh ProFile. If 5 MHz succeeds, repeat
-      the Dictionary test at 20 MHz from the same starting copies.
-      Verify success by using the Dictionary after restarting LisaWrite.
+- [ ] If the error appears again, capture the dialog and whether LOS
+      recognized disk 2 before rejecting it. Include the disk filenames.
+- [ ] After a fix, complete the copy and use the Dictionary after
+      restarting LisaWrite.
 
 ## Remaining regression tests
 
 Use the [HDD-only checks](#hdd-only-checks) for quick boot comparisons.
 Then use the following order for persistence and installation tests.
 
-| Priority | Test | What to report |
+| Section | Test | What to report |
 | --- | --- | --- |
 | 1 | Office System on a known 5 MB ProFile, then 10 MB if available | Can you still read both saved copies after a cold boot? |
-| 2 | Pascal Workshop 3.0 | Does disk 1 work again after disk 6? Does the installed system retain a file? |
 | 3 | XENIX 3.0 | Does the kernel start from ProFile and unpack all seven system disks? |
 | 4 | UniPlus+ System V, if you have matching media | Does the kernel get past the root floppy and swap selection to a shell? |
 | 5 | Twiggy, Sony 800K and display variants | Which configuration first changes the result? |
+| Optional (§2) | Pascal Workshop 3.0 fresh install | Does disk 1 work again after disk 6? Does the installed system retain a file? |
 
 If testing a **capacity fix**, move the 50 MB check immediately after 1.
 If testing **Twiggy**, do 1, then go straight to 5.
