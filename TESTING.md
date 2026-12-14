@@ -15,16 +15,23 @@ for command acceptance and two minutes for the floppy interrupt (FDIR) at
 stock speed. The timing suggests checking completion first. Insertion also
 has a two-minute limit, so elapsed time alone cannot identify the failing step.
 
-- [ ] Trace the lower-drive boot of `t001_Office_System_I.dc42` at H/40,
-      5 MHz. Check that the controller sees insertion and takes the read
-      command. Follow serial data, FDIR and the bit Rev H polls (VIA PB4).
-      The local `t001.dc42` contains the same data and tags.
+- [ ] Retest `t001_Office_System_I.dc42` in the lower drive at H/40,
+      5 MHz with the stack fix. Record whether boot gets past sector zero
+      and reaches the installer or a disk prompt. If 39 returns, record
+      the elapsed time and the last visible drive activity.
 
 [Apple’s boot ROM manual, Appendix A](https://mirrors.apple2.org.za/www.bitsavers.org/pdf/apple/lisa/Lisa_Boot_ROM_Manual_V1.3_Feb84.pdf#page=22)
-lists 39 as a disk controller timeout. Rev H’s `SETTYPE` recognizes ROM
-40 as a Lisa 1. Check command acceptance and completion before changing
-CPU ROMs. The [ROM test](tests/tb_twiggy_rom.sv) bypasses the serial
-shift register and P6A, so it cannot establish that a guest read completes.
+lists 39 as a disk controller timeout. In simulation ROM 40 took the
+read command and decoded sector zero, but its checksum bytes overwrote
+the return address on the misplaced page-zero stack. The 6504 restarted
+before raising FDIR. Restoring the stack to page one let the read finish.
+
+Run `bash tests/fdc_boot.sh /path/to/t001_Office_System_I.dc42` from the
+repository root with Verilator. The [controller test](tests/tb_fdc_boot.cpp)
+replays Rev H's commands, checks FDIR at VIA PB4 and compares all 12 tag
+and 512 data bytes. It reads the padded image without modifying it.
+Use `bash tests/fdc_boot.sh sony` for the synthetic 400K control. These
+tests stop after the first sector. A full guest boot still needs hardware QA.
 
 ### 2. LisaWrite Dictionary fails on the second disk
 
