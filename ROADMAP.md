@@ -35,10 +35,7 @@ that resolves it is unknown. Keep both capacities selectable.
    [video timing test](tests/tb_video.sv) using their header commands.
 2. Check Quartus setup and hold across corners, especially the paths to
    SDRAM address and command pins. Start hardware checks at 1×.
-3. Use Reset & Apply, allow the full cold memory test to finish, and check
-   detected capacity. Use a diagnostic to write distinct patterns 2 MB
-   apart, verify both, and check video pages in both banks. Avoid writing
-   live system or framebuffer memory during guest tests.
+3. Use Apply & Reset, allow the full cold memory test to finish, and check detected capacity. Use a diagnostic to write distinct patterns 2 MB apart, verify both, and check video pages in both banks. Avoid writing live system or framebuffer memory during guest tests.
 4. Exercise scrolling and disk I/O, then repeat at higher speeds including
    experimental 4×. Return to H ROM and confirm that stock memory returns.
 
@@ -58,11 +55,7 @@ dump is different.
    writes at the cache. Serial timing still needs a guest test.
 2. Check Quartus timing, then boot a known 400K Lisa disk at 1× with
    H, A8 and the default drive. Confirm an 800K image appears absent.
-3. With 3A and A8 select **Sony Drive → 800K** and **Reset & Apply**.
-   Boot MacWorks Plus from a known 400K disk. Mount an 800K installer,
-   read files across both sides and test a writable copy. Eject, wait
-   for writes to finish, remount and verify the saved contents.
-   Repeat with raw and tagged images and check write protection.
+3. With 3A and A8 select **Sony Drive → 800K** and **Apply & Reset**. Boot MacWorks Plus from a known 400K disk. Mount an 800K installer, read files across both sides and test a writable copy. Eject, wait for writes to finish, remount and verify the saved contents. Repeat with raw and tagged images and check write protection.
 
 **Separate follow-up** — implement blank-disk formatting and address-field
 writes. Use preformatted images for these tests.
@@ -76,16 +69,11 @@ saved configurations continue to work.
 
 | Page | Controls in order |
 | --- | --- |
-| Main | HDD, Floppy (Sony) or Floppy (Twiggy), then RAM and CPU Speed (5, 10, 15, 20 MHz), then Video, Advanced and Reset & Apply |
+| Main | HDD, Floppy (Sony) or Floppy (Twiggy), then RAM and CPU Speed (5, 10, 15, 20 MHz), then Video, Advanced and Apply & Reset |
 | Video | Aspect Ratio, Scale, Monitor (Paper White, Green CRT, Amber CRT). On TV525, replace Aspect Ratio and Scale with CRT Filter. |
 | Advanced | CPU ROM (H, 3A) and Load CPU ROM, then I/O ROM (A8, 40) and Load I/O ROM, then XL RAM, Floppy Type (Sony, Twiggy) and Sony Drive (400K, 800K) |
 
-Show only the active floppy mount. Disable Sony Drive for Twiggy, XL RAM
-for H, and standard RAM while an XL override is active. Check how Twiggy
-selects the drive interface before separating Floppy Type from I/O ROM.
-Implement manual ROM loading for both selectors and verify which bank
-each load replaces. Test saved settings, media mounts and Reset & Apply
-with both drive types and both video builds.
+Show only the active floppy mount. Disable Sony Drive for Twiggy, XL RAM for H, and standard RAM while an XL override is active. Check how Twiggy selects the drive interface before separating Floppy Type from I/O ROM. Implement manual ROM loading for both selectors and verify which bank each load replaces. Test saved settings, media mounts and Apply & Reset with both drive types and both video builds.
 
 ## 3. MacWorks Plus II and the PFG
 

@@ -118,7 +118,7 @@ module emu
         "OH,Sony Drive,400K,800K (experimental);",
         "ODE,Screen Color,Paper White,Green CRT,Amber CRT;",
         "-;",
-        "R0,Reset & Apply;",
+        "R0,Apply & Reset;",
         "v,0;",
         "V,v",`BUILD_DATE
     };
@@ -891,19 +891,46 @@ module emu
     // the ProFile. The RTC seed no longer gates power-on (it now runs AFTER the COP
     // is powered -- see the IO_board seed sequencer -- since the COP ignores
     // commands while off), which also removes a seed<->power deadlock.
+    //
+    // Apply & Reset only resets the CPU side; the COP keeps its power state. So
+    // a reset while the Lisa is OFF re-arms the automatic press (counted from
+    // the end of the reset), otherwise the machine would stay dark. A reset
+    // while it is ON never presses, since a press then would request shutdown.
+    //
+    // F11 fires once per physical press: a typematic repeat of the make code
+    // (key held down) would otherwise land as a second press and undo the
+    // first. If no F11 event arrives for ~1.6 s (longer than any typematic
+    // delay), a missed key-up is assumed and the next make counts again.
+    wire       lisa_on;
+    reg  [1:0] lisa_on_s = 2'b00;
     reg [27:0] pwron_cnt = 28'd0;
     reg        auto_pwr_done = 1'b0;
     reg [19:0] pwr_pulse = 20'd0;    // nonzero => _PWRSW asserted (a press in progress)
     reg        ps2_tgl_d = 1'b0;
+    reg        f11_held = 1'b0;
+    reg [27:0] f11_quiet = 28'd0;    // clk_sys ticks since the last F11 event
+    wire      ps2_evt = ps2_key[10] != ps2_tgl_d;
+    wire       f11_evt = ps2_evt && !ps2_key[8] && ps2_key[7:0] == 8'h78;
     always @(posedge clk_sys) begin
+        lisa_on_s <= {lisa_on_s[0], lisa_on};
         if (!pwron_cnt[27]) pwron_cnt <= pwron_cnt + 28'd1;
         if (pwron_cnt[25] && !auto_pwr_done) begin          // one automatic power-on press
             auto_pwr_done <= 1'b1;
             pwr_pulse     <= 20'hFFFFF;
         end
-        ps2_tgl_d <= ps2_key[10];                           // F11 (scancode 0x78) key-down
-        if (ps2_key[10] != ps2_tgl_d && ps2_key[9] && !ps2_key[8] && ps2_key[7:0] == 8'h78)
-            pwr_pulse <= 20'hFFFFF;                          // = a power-button press (toggle)
+        if (!n_reset && !lisa_on_s[1]) begin                 // reset while off: re-arm
+            pwron_cnt     <= 28'd0;
+            auto_pwr_done <= 1'b0;
+        end
+        ps2_tgl_d <= ps2_key[10];
+        if (!f11_quiet[27]) f11_quiet <= f11_quiet + 28'd1;
+        if (f11_quiet[27]) f11_held <= 1'b0;                 // lost key-up: forget
+        if (f11_evt) begin                                   // F11 (scancode 0x78)
+            f11_held  <= ps2_key[9];
+            f11_quiet <= 28'd0;
+            if (ps2_key[9] && !f11_held)
+                pwr_pulse <= 20'hFFFFF;                      // = a power-button press (toggle)
+        end
         if (pwr_pulse != 0) pwr_pulse <= pwr_pulse - 20'd1;
     end
     wire lisa_pwrsw_n = (pwr_pulse == 20'd0);               // active-low press
@@ -1029,7 +1056,7 @@ module emu
         .INTERNAL_SCC_EN(),
 
         ._PWRSW(lisa_pwrsw_n), // Auto power-on pulse (was tied 1'b1 = never on)
-        .ON(),
+        .ON(lisa_on),
         ._RSTSW(n_reset),
         ._RESET(),
         ._NMISW(1'b1), // NMI switch normally open (high)

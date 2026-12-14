@@ -30,7 +30,8 @@ the AM9512 FPU, the MMU, and the video state machine.
 
 The Lisa has a **soft power button**, and so does this core:
 
-- **Press `F11` to turn the Lisa on or off.**
+- **Press `F11` to turn the Lisa on or off.** Like the real button, it asks the running software to shut down, so the Lisa turns off only once that software has finished saving and lets it go.
+- After the Lisa turns off, the picture stays frozen on its last frame. Press `F11` or use **Apply & Reset** to turn it back on.
 - When you're done, **always power the Lisa off with `F11` before you quit the
   core or switch away.** This performs the Lisa's normal orderly shutdown, which
   flushes and parks the ProFile. If you just yank the core (reset / hard
@@ -65,11 +66,7 @@ to open `.dc42`, `.dc`, `.image`, `.img` or `.dsk` files. Raw images have no pla
 store the Lisa's sector tags. The drive supplies zeroes for those tags, so use
 tagged Disk Copy 4.2 for Lisa disks that depend on them.
 
-For MacWorks Plus, select **I/O ROM → A8**, **Sony Drive → 800K** and
-**Reset & Apply**. The bundled A8 supports both drive types. The experimental
-800K drive accepts 400K disks as well as raw 800K images (819,200 bytes)
-and Disk Copy 4.2 images (819,284 bytes without tags or 838,484 with tags).
-Use writable copies for testing. Hardware verification is pending.
+For MacWorks Plus, select **I/O ROM → A8**, **Sony Drive → 800K** and **Apply & Reset**. The bundled A8 supports both drive types. The experimental 800K drive accepts 400K disks as well as raw 800K images (819,200 bytes) and Disk Copy 4.2 images (819,284 bytes without tags or 838,484 with tags). Use writable copies for testing. Hardware verification is pending.
 
 To save to a floppy from the desktop it must already be in Lisa Office System
 format — **formatting/initializing a blank floppy in the core does not work yet**
@@ -82,12 +79,7 @@ be flushed.
 
 - **RAM Size** — 512 KB / 1 MB / 1.5 MB / 2 MB. **Note:** the Lisa needs at least
   1 MB for the Office System; 512 KB is only useful for the boot ROM diagnostics.
-- **XL RAM (3A only)** — experimental MacWorks expansion. Select **3A ROM**,
-  choose **3.875 MB** or **4 MB**, then use **Reset & Apply** and let the
-  memory test finish. Both sizes override RAM Size. **Off** or the H ROM
-  restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15.
-  Guest compatibility and MiSTer hardware operation remain unverified.
-  See the [upgrade roadmap](ROADMAP.md) for the test plan and remaining work.
+- **XL RAM (3A only)** — experimental MacWorks expansion. Select **3A ROM**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified. See the [upgrade roadmap](ROADMAP.md) for the test plan and remaining work.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, 3×, or experimental 4× (~20 MHz).
   The higher speeds also increase the video refresh rate. If you see display
   artifacts or instability at 4×, switch back to 3×.
@@ -102,12 +94,7 @@ this repository (tested with `ee34d2c`). The normal `Apple-Lisa.qpf` build
 has no TV525 dependency. The CRT build uses a separate 27 MHz PLL and
 reserves DDR bytes `0x21800000–0x21BFFFFF` immediately after the scaler.
 
-For MacWorks XL, select **3A ROM**, **1×**, then **Reset & Apply**. Use a
-15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off.
-The analog output runs at 59.94 fields per second. HDMI scales the same
-4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale.
-Compare Off with Mild, Strong and Adaptive on menu text, horizontal rules
-and the desktop pattern. Off preserves individual rows.
+For MacWorks XL, select **3A ROM**, **1×**, then **Apply & Reset**. Use a 15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off. The analog output runs at 59.94 fields per second. HDMI scales the same 4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale. Compare Off with Mild, Strong and Adaptive on menu text, horizontal rules and the desktop pattern. Off preserves individual rows.
 
 | CPU ROM | Active pixels | Black border on each side | Black rows above / below |
 | --- | --- | --- | --- |
