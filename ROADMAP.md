@@ -80,6 +80,20 @@ and [disk layout](https://github.com/alexthecat123/ESFloppy/blob/main/ESFloppy/d
    Verify independent overrides and reload the core to restore startup ROMs.
    Formatting and the Twiggy timing track remain unsupported.
 
+### Dual Twiggy drives for Lisa 1
+
+**Planned.** The Lisa 1 had two Twiggy drives. The core currently exposes
+one floppy slot, mapped to the lower drive (DR1) in ROM 40 mode. A single
+image is enough to boot.
+
+1. Keep slot 1 on DR1 and add a separate mount for the upper drive (DR0).
+   Label both drives in the Twiggy menu. Leave the A8 Sony menu unchanged.
+2. Keep each drive's head position, disk presence, write protection and
+   pending writes independent. Ejecting one disk must leave the other mounted.
+3. Test booting from each drive with the other empty, then mount two disks
+   and copy a file between them. Remount both and verify the copy and the
+   unchanged source.
+
 ## 3. MacWorks Plus II and the PFG
 
 Identify how Plus II detects the programmable frequency generator and
