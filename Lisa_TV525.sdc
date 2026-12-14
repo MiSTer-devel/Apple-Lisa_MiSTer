@@ -10,6 +10,27 @@ set_false_path -from $tv_clock -to $tv_other
 set_false_path -from $tv_other -to $tv_clock
 set_false_path -to [get_pins -compatibility_mode {*emu|tv_reset_pipe*|clrn}]
 set_false_path -to [get_registers {*tv_mem_reset_meta}]
+set_false_path -to [get_registers {*emu|tv_off_s[0]}]
+
+# The template uses the core clock for HPS and CLK_VIDEO for the raster.
+# With separate PLLs there is no guaranteed sampling phase. Bound the
+# identified configuration and telemetry paths to one receiving period
+# (rounded down), without relaxing other paths between these clocks.
+# These are routing limits, not a guarantee of atomic HPS readback.
+set tv_controls [get_registers {
+    cfg_done FREESCALE HDMI_PR LFB_EN LFB_FLT lowlat subcarrier
+    *vga_osd|info* *vga_osd|osd_enable *vga_osd|osd_h[*] *vga_osd|osd_w[*]
+}]
+set tv_monitors [get_registers {
+    *hps_io|video_calc|dout[*] vs_r vs_old vs_d0 vs_d1 vsd
+}]
+if {![get_collection_size $tv_controls] || ![get_collection_size $tv_monitors]} {
+    error "Missing MiSTer TV control or monitor registers"
+}
+set_max_delay 37.0 -from $tv_controls -to $tv_clock
+set_false_path -hold -from $tv_controls -to $tv_clock
+set_max_delay 12.0 -from $tv_clock -to $tv_monitors
+set_false_path -hold -from $tv_clock -to $tv_monitors
 
 # Cut only the first stage of each toggle/valid synchronizer. The two
 # line RAM banks use independent write/read clocks and switch on ack.
