@@ -95,6 +95,28 @@ be flushed.
 - **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
 - **Screen Color** — paper‑white, green, or amber CRT emulation.
 
+### Experimental 480i CRT build
+
+Open `Apple-Lisa_TV525.qpf` with the standalone `TV525` checkout beside
+this repository (tested with `ee34d2c`). The normal `Apple-Lisa.qpf` build
+has no TV525 dependency. The CRT build uses a separate 27 MHz PLL and
+reserves DDR bytes `0x21800000–0x21BFFFFF` immediately after the scaler.
+
+For MacWorks XL, select **3A ROM**, **1×**, then **Reset & Apply**. Use a
+15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off.
+The analog output runs at 59.94 fields per second. HDMI scales the same
+4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale.
+Compare Off with Mild, Strong and Adaptive on menu text, horizontal rules
+and the desktop pattern. Off preserves individual rows.
+
+| CPU ROM | Active pixels | Black border on each side | Black rows above / below |
+| --- | --- | --- | --- |
+| 3A (Macintosh XL) | 608 × 431 | 16 columns | 24 / 25 |
+| H (Lisa) | 720 × 364 | None | 58 / 58 |
+
+Both modes take pixels directly from the video shifter. The H ROM uses
+two 27 MHz samples per pixel. Check all four edges for CRT overscan.
+
 ### Experimental fast boot for development
 
 Run `python tools/fastboot.py local/fastboot` from the repo root with a new

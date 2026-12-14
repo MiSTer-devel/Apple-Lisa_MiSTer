@@ -13,6 +13,9 @@ module emu
     assign ADC_BUS  = 'Z;
     assign USER_OUT = '1;
 
+`ifdef LISA_TV525
+    assign DDRAM_CLK = clk_sys;
+`else
     assign DDRAM_CLK = 1'b0;
     assign DDRAM_ADDR = 29'b0;
     assign DDRAM_BURSTCNT = 8'b0;
@@ -20,6 +23,7 @@ module emu
     assign DDRAM_DIN = 64'b0;
     assign DDRAM_BE = 8'b0;
     assign DDRAM_WE = 1'b0;
+`endif
     assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
     // Disk-activity LED wired to the ProFile: light on any parallel-port access
@@ -36,12 +40,16 @@ module emu
     assign LED_DISK  = {1'b0, |disk_led_cnt};
     assign LED_POWER = 0;
     assign BUTTONS   = 0;
+`ifdef LISA_TV525
+    assign VGA_SCALER = 0;
+`else
     // Lisa native video is ~720x364 @ ~22.75 kHz Hsync -- BELOW a standard VGA
     // monitor's ~31 kHz sync floor, and a scandoubler only reaches ~45.5 kHz
     // (still non-standard). Force the analog DAC to mirror the ascal-scaled,
     // standard-timing signal so a real VGA monitor can lock. (HDMI is always fed
     // by the scaler regardless; this only affects the analog output.)
     assign VGA_SCALER= 1;
+`endif
     assign VGA_DISABLE = 0;
     assign HDMI_FREEZE = 0;
     assign HDMI_BLACKOUT = 0;
@@ -61,6 +69,11 @@ module emu
     assign UART_RTS = ~scc_rtsb_n;
     assign UART_DTR = ~scc_dtrb_n;
 
+`ifdef LISA_TV525
+    // HDMI sees the full interlaced canvas, including the black borders.
+    assign VIDEO_ARX = 13'd4;
+    assign VIDEO_ARY = 13'd3;
+`else
     // Aspect Ratio Configuration. "Original" is the real screen shape: the
     // Lisa's ~4:3 with the H ROM, the Screen Kit's square pixels (608:431)
     // with the 3A ROM. There is no raw pixel-count option: 720:364 would
@@ -81,6 +94,7 @@ module emu
         .SCALE(status[12:11])
     );
 
+`endif
     // OSD / Config String Definition
     `include "build_id.v"
     localparam CONF_STR = {
@@ -89,8 +103,12 @@ module emu
         "S0,IM*VHD,Mount Hard Disk;",
         "S1,IM*DC*DSK,Mount Floppy;",
         "-;",
+`ifdef LISA_TV525
+        "OIJ,CRT Filter,Off,Mild,Strong,Adaptive;",
+`else
         "O9A,Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
         "OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+`endif
         "-;",
         "O34,RAM Size,512KB,1MB,1.5MB,2MB;",
         "O56,CPU Speed,1x (5MHz),2x,3x,4x (experimental);",
@@ -247,12 +265,35 @@ module emu
     // (DOTCK rate), otherwise the scaler samples 4x too fast and the HPS computes
     // a bogus (1x1) resolution. pixel_ce comes out of the core as dotck_en.
     wire pixel_ce, speed_4x;
+`ifdef LISA_TV525
+    wire tv_de, tv_line, tv_frame;
+    wire clk_tv, tv_locked;
+    pll_tv tv525_pll (
+        .refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_tv), .locked(tv_locked)
+    );
+    reg [1:0] tv_reset_pipe = 2'b11;
+    always @(posedge clk_tv or negedge tv_locked) begin
+        if (!tv_locked) tv_reset_pipe <= 2'b11;
+        else tv_reset_pipe <= {tv_reset_pipe[0], 1'b0};
+    end
+    reg tv_mem_reset_meta = 1, tv_mem_reset = 1;
+    always @(posedge clk_sys) begin
+        tv_mem_reset_meta <= !pll_locked;
+        tv_mem_reset <= tv_mem_reset_meta;
+    end
+    assign CLK_VIDEO = clk_tv;
+    assign CE_PIXEL = 1'b1;
+`else
+    assign VGA_F1 = 0;
     assign CLK_VIDEO = clk_sys;
     assign CE_PIXEL  = pixel_ce;
 
+`endif
     wire _VSYNC_core;
     wire _HSYNC_core;
     wire VID_core;
+    wire dbg_va, dbg_clr;
+`ifndef LISA_TV525
     wire VGA_DE_core;
 
     // ---- Regenerated, self-consistent raster (HS + VS + DE from ONE ref) ----
@@ -272,7 +313,7 @@ module emu
     //   [10:0]  h_de_start  dot offset from line start to DE open (def 18)
     //   [15:11] (reserved)
     // so the picture can be centred without a rebuild.
-    wire dbg_va, dbg_clr;
+
     wire [15:0] vid_src;
     // The Lisa's active video straddles the raw _HSYNC pulse (content sits at
     // ~[370..line_end)+[0..194), i.e. wrapped around hcnt=0). So we shift the
@@ -503,6 +544,9 @@ module emu
         .source_initial_value ("0"), .enable_metastability ("NO")
     ) u_vid_probe ( .source(vid_src), .probe(vid_dbg), .source_clk(clk_sys), .source_ena(1'b1) );
 
+`else
+    wire rd_bit = VID_core;
+`endif
     // Color palette mapping (OSD selection supported). Pixel comes from the
     // line buffer (rd_bit), aligned to the fixed DE window.
     wire [7:0] gray = rd_bit ? 8'hFF : 8'h00;
@@ -527,6 +571,25 @@ module emu
             end
         endcase
     end
+`ifdef LISA_TV525
+    // Capture and DDR share clk_sys. Guest resets abort only capture.
+    tv525_pipeline #(.FILTER_ENABLE(1)) crt_tv (
+        .clk_source(clk_sys), .source_reset(!n_reset || tv_mem_reset),
+        .source_ce(pixel_ce), .source_de(tv_de), .source_line(tv_line),
+        .source_frame(tv_frame), .source_width(status[7] ? 10'd608 : 10'd720),
+        .source_height(status[7] ? 9'd431 : 9'd364),
+        .source_rgb({vga_r_val,vga_g_val,vga_b_val}), .filter_mode(status[19:18]),
+        .clk_mem(clk_sys), .inhibit(tv_mem_reset),
+        .clk_tv(clk_tv), .reset_tv(tv_reset_pipe[1]),
+        .rgb({VGA_R,VGA_G,VGA_B}), .hs(VGA_HS), .vs(VGA_VS),
+        .de(VGA_DE), .field_id(VGA_F1), .csync_n(),
+        .address(DDRAM_ADDR), .burstcount(DDRAM_BURSTCNT),
+        .writedata(DDRAM_DIN), .byteenable(DDRAM_BE),
+        .read(DDRAM_RD), .write(DDRAM_WE), .waitrequest(DDRAM_BUSY),
+        .readdatavalid(DDRAM_DOUT_READY), .readdata(DDRAM_DOUT),
+        .published(), .dropped(), .repeated(), .overflows(), .underruns()
+    );
+`else
     assign VGA_R = vga_r_val;
     assign VGA_G = vga_g_val;
     assign VGA_B = vga_b_val;
@@ -537,6 +600,7 @@ module emu
     assign VGA_VS = _VSYNC_out;
     assign VGA_DE = VGA_DE_core;
 
+`endif
     // Audio Output Conversion
     // Square wave output (TONE) combined with 3-bit volume attenuation (VC)
     wire TONE_core;
@@ -985,6 +1049,9 @@ module emu
 
         .pll_locked(pll_locked), // DEBUG (bring-up ISSP)
         .pixel_ce(pixel_ce), // DOTCK-rate pixel enable -> CE_PIXEL
+`ifdef LISA_TV525
+        .tv_de(tv_de), .tv_line(tv_line), .tv_frame(tv_frame),
+`endif
         .dbg_va(dbg_va),   // VA_overflow -> vertical blank
         .dbg_clr(dbg_clr)  // _clr_vid_clk -> horizontal active start
     );
