@@ -1,5 +1,8 @@
 # Lisa and Macintosh XL upgrades
 
+Consider every capability of the original Lisa and Macintosh XL hardware
+for the roadmap, even when implementation is a low priority.
+
 Keep the standard Lisa configuration available for Office System, Workshop
 and XENIX. Make each expansion optional and test the stock path after each
 change. The Macintosh XL goal is a reproducible MacWorks Plus II Pro boot
@@ -82,9 +85,9 @@ and [disk layout](https://github.com/alexthecat123/ESFloppy/blob/main/ESFloppy/d
 
 ### Dual Twiggy drives for Lisa 1
 
-**Planned.** The Lisa 1 had two Twiggy drives. The core currently exposes
-one floppy slot, mapped to the lower drive (DR1) in ROM 40 mode. A single
-image is enough to boot.
+**Low priority, under consideration.** The Lisa 1 had two Twiggy drives.
+The core currently exposes one floppy slot, mapped to the lower drive
+(DR1) in ROM 40 mode. A single image is enough to boot.
 
 1. Keep slot 1 on DR1 and add a separate mount for the upper drive (DR0).
    Label both drives in the Twiggy menu. Leave the A8 Sony menu unchanged.
