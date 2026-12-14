@@ -126,9 +126,7 @@ Track the XLerator's separate SCSI interface independently.
 
 ## 6. Neville and Steel LisaDAC
 
-Find a schematic, driver or bus trace establishing the interface, sample
-format and timing. Verify playback against a known sound and check mixing
-with the Lisa speaker. Keep this exploratory until the interface is known.
+Modelled in `rtl/lisadac.sv` from the reproduction schematic, the card ROM and the card's driver; see [LISADAC.md](LISADAC.md). It passes a simulation of the driver's own Z80 program. Still to do: verify playback under MacWorks Plus with both drivers and check mixing with the Lisa speaker. Then consider the card's analog low-pass filter as an option, and a patched driver that completes Sound Driver requests correctly (the likely cause of the known hangs).
 
 ## 7. XLerator
 

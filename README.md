@@ -122,6 +122,7 @@ missing final byte if the host pads it.
 - **Aspect Ratio / Scale** — standard MiSTer scaler options. "Original" gives the Lisa's ~4:3 screen for 720×364, or square pixels for 608×431.
 - **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
 - **Monitor** — paper‑white, green, or amber CRT emulation.
+- **LisaDAC** (Advanced) — fits a Neville & Steele LisaDAC sound card in an expansion slot, so Mac programs under MacWorks Plus can play sound. Choose **Slot 2**, use **Apply & Reset**, and install the card's **LisaDAC Startup** INIT in MacWorks Plus. See [LISADAC.md](LISADAC.md). Hardware testing is pending.
 
 ### Experimental 480i CRT build
 
@@ -217,6 +218,8 @@ detailed engineering log and open items.
   [ESProFile](https://github.com/alexthecat123/ESProFile) emulation, and the
   original hardware design. This project would not exist without that work.
 - **[fx68k](https://github.com/ijor/fx68k)** by Jorge Cwik — cycle‑accurate 68000.
+- **T80** Z80 core (Daniel Wallner, MikeJ, Sorgelig and contributors) for the LisaDAC's Z80.
+- The **[LisaDAC reproduction](https://github.com/warmech/lisa-lisadac)** project for the card's schematic and ROM dumps, and Daris A. Nevil for the original card.
 - The **T400 / COP421** and **6502** cores, and the **6522**, **Z8530**, and
   **AM9512** implementations used by the Lisa core.
 - The **[MiSTer](https://github.com/MiSTer-devel/Main_MiSTer)** project and its

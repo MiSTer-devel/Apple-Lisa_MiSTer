@@ -125,6 +125,8 @@ module emu
         "P2-;",
         "D1P2OFG,XL RAM,Off,3.875MB,4MB;",
         "D0P2OH,Sony Drive,400K,800K;",
+        "P2-;",
+        "P2OKL,LisaDAC,Off,Slot 1,Slot 2,Slot 3;",
         "-;",
         "R0,Apply & Reset;",
         "v,0;",
@@ -271,10 +273,12 @@ module emu
     // Apply ROM, drive and capacity changes only during reset, never mid-access. Preserve
     // saved O34 choices for H ROM and when the XL override is off.
     logic [2:0] ram_size;
+    logic [1:0] lisadac_slot = 2'd0;
     always_ff @(posedge clk_sys) begin
         if (!n_reset) begin
             twiggy <= status[8];
             cpu_3a <= status[7];
+            lisadac_slot <= status[21:20];
             case ({status[7], status[16:15]})
                 3'b101: ram_size <= 3'd4; // 3A, top 128 KiB absent
                 3'b110: ram_size <= 3'd5; // 3A, full 4 MiB
@@ -667,13 +671,19 @@ module emu
 
 `endif
     // Audio Output Conversion
-    // Square wave output (TONE) combined with 3-bit volume attenuation (VC)
+    // Square wave output (TONE) combined with 3-bit volume attenuation (VC),
+    // mixed with the LisaDAC card. Samples are signed (AUDIO_S = 1); with
+    // AUDIO_S = 0 the framework flips the top bit and the beeper's volume
+    // ran backwards.
     wire TONE_core;
     wire [2:0] VC_core;
+    wire signed [15:0] lisadac_audio;
     reg [15:0] audio_sample;
     always_ff @(posedge clk_sys) begin
         // Volume levels: maps VC volume level to 15-bit amplitude
         reg [14:0] ampl;
+        reg signed [15:0] tone_s;
+        reg signed [16:0] mix;
         case (VC_core)
             3'd0: ampl <= 15'd0;
             3'd1: ampl <= 15'd2000;
@@ -684,11 +694,18 @@ module emu
             3'd6: ampl <= 15'd18000;
             3'd7: ampl <= 15'd24000;
         endcase
-        audio_sample <= TONE_core ? {1'b0, ampl} : {1'b1, ~ampl + 1'b1};
+        tone_s = TONE_core ? $signed({1'b0, ampl}) : -$signed({1'b0, ampl});
+        mix = tone_s + lisadac_audio;
+        if (mix > 17'sd32767)
+            audio_sample <= 16'h7FFF;
+        else if (mix < -17'sd32768)
+            audio_sample <= 16'h8000;
+        else
+            audio_sample <= mix[15:0];
     end
     assign AUDIO_L = audio_sample;
     assign AUDIO_R = audio_sample;
-    assign AUDIO_S = 1'b0;
+    assign AUDIO_S = 1'b1;
     assign AUDIO_MIX = 2'b00;
 
     // SDRAM Controller Interface
@@ -1016,6 +1033,8 @@ module emu
         // Audio
         .TONE(TONE_core),
         .VC(VC_core),
+        .LISADAC_SLOT(lisadac_slot),
+        .LISADAC_AUDIO(lisadac_audio),
 
         // HDMI (unused, assign outputs to dummy ports)
         .HDMI_CLK_N(),

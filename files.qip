@@ -10,6 +10,7 @@ set_global_assignment -name MISC_FILE rtl/VSROM_3A.mem
 set_global_assignment -name MISC_FILE rtl/IOROM_A8.mem
 set_global_assignment -name MISC_FILE rtl/IOROM_40.mem
 set_global_assignment -name MISC_FILE rtl/P6A.mem
+set_global_assignment -name MISC_FILE rtl/LisaDAC_ROM.mem
 set_global_assignment -name MISC_FILE rtl/microrom.mem
 set_global_assignment -name MISC_FILE rtl/nanorom.mem
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sdram_ctrl.sv
@@ -52,6 +53,13 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/fx68kAlu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem_board_2mb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem_board_512k.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/parity_generator_LS280.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lisadac.sv
+set_global_assignment -name VHDL_FILE rtl/T80/T80_Pack.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80_ALU.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80_MCode.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80_Reg.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80se.vhd
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/stubs.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/usb_mouse_interface.sv

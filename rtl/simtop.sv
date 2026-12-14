@@ -120,6 +120,8 @@ module simtop(
 
         .TONE(TONE),
         .VC(VC),
+        .LISADAC_SLOT(2'd0),
+        .LISADAC_AUDIO(),
 
         .HDMI_CLK_N(HDMI_CLK_N),
         .HDMI_CLK_P(HDMI_CLK_P),

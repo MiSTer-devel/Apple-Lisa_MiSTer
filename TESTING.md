@@ -199,6 +199,12 @@ If A rejects the machine or requests activation, record the message and stop.
       OSD readability and sync during disk activity. Try higher CPU speeds
       only after recording a 5 MHz result.
 
+## 6. LisaDAC
+
+- [ ] **3A + A8 + LisaDAC Slot 2** — boot MacWorks Plus without the INIT and confirm the core behaves as with the card off. Then install **LisaDAC Startup** v1.0, restart and check the beep from the Sound control panel at volumes 1, 3 and 7, and the Lisa's own speaker tone alongside.
+- [ ] Play a ConcertWare song from the "1a" disk with its own driver, still in slot 2. Note whether pitch and tempo are right.
+- [ ] Try v1.0 in slots 1 and 3. Report any program that hangs, with what it was doing.
+
 ## Report one result per configuration
 
 ```text

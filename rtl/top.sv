@@ -34,6 +34,10 @@ module top(
         output logic TONE,
         output logic [2:0] VC,
 
+        // LisaDAC sound card: 0 = not fitted, 1-3 = expansion slot
+        input logic [1:0] LISADAC_SLOT,
+        output logic signed [15:0] LISADAC_AUDIO,
+
         output logic HDMI_CLK_N,
         output logic HDMI_CLK_P,
         output logic [2:0] HDMI_D_N,
@@ -282,9 +286,6 @@ module top(
     assign _BGACK = 1'b1;
     assign _LDMA = 1'b1;
     assign _BR = 1'b1;
-    assign _INT0 = 1'b1;
-    assign _INT1 = 1'b1;
-    assign _INT2 = 1'b1;
 
     logic sysclk_ibuf;
 
@@ -640,6 +641,52 @@ module top(
     logic _CRES_in;
     logic _CRES_out;
 
+    // LisaDAC sound card in the slot picked by LISADAC_SLOT. Slot 1 is
+    // _SL0/_INT0/_IAK0 (I/O $0000, level 5), slot 2 level 4, slot 3 level 3.
+    logic        lisadac_SL;
+    logic        lisadac_IAK;
+    logic        lisadac_INT;
+    logic [15:0] BD_DAC;
+    logic        BD_OE_DAC;
+    logic        _DTACK_DAC;
+    logic        DTACK_OE_DAC;
+    logic        _VPA_DAC;
+    logic        VPA_OE_DAC;
+
+    always_comb begin
+        case (LISADAC_SLOT)
+            2'd1: begin lisadac_SL = _SL0; lisadac_IAK = _IAK0; end
+            2'd2: begin lisadac_SL = _SL1; lisadac_IAK = _IAK1; end
+            2'd3: begin lisadac_SL = _SL2; lisadac_IAK = _IAK2; end
+            default: begin lisadac_SL = 1'b1; lisadac_IAK = 1'b1; end
+        endcase
+    end
+
+    lisadac lisadac_card (
+        .clk_sys(clk_sys),
+        ._RESET(_RESET),
+        .present(LISADAC_SLOT != 2'd0),
+        ._SL(lisadac_SL),
+        .A(A),
+        .READ(READ),
+        ._UDS(_UDS),
+        ._LDS(_LDS),
+        .BD_in(BD),
+        .BD_out(BD_DAC),
+        .BD_OE(BD_OE_DAC),
+        ._DTACK(_DTACK_DAC),
+        .DTACK_OE(DTACK_OE_DAC),
+        ._IAK(lisadac_IAK),
+        ._VPA(_VPA_DAC),
+        .VPA_OE(VPA_OE_DAC),
+        ._INT(lisadac_INT),
+        .audio(LISADAC_AUDIO)
+    );
+
+    assign _INT0 = (LISADAC_SLOT == 2'd1) ? lisadac_INT : 1'b1;
+    assign _INT1 = (LISADAC_SLOT == 2'd2) ? lisadac_INT : 1'b1;
+    assign _INT2 = (LISADAC_SLOT == 2'd3) ? lisadac_INT : 1'b1;
+
     // Here we mux VPA from the CPU board, I/O board, and expansion slots together
     always_comb begin
         // If the CPU board is trying to assert VPA, let it through
@@ -648,6 +695,8 @@ module top(
         // Otherwise, if the I/O board is trying to assert VPA, let it through
         end else if (VPA_OE_IO) begin
             _VPA <= _VPA_IO;
+        end else if (VPA_OE_DAC) begin
+            _VPA <= _VPA_DAC;
         // And otherwise, nothing is trying to drive it, so make sure it's deasserted
         end else begin
             _VPA <= 1'b1;
@@ -661,6 +710,8 @@ module top(
             _DTACK <= _DTACK_CPU;
         end else if (DTACK_OE_IO) begin
             _DTACK <= _DTACK_IO;
+        end else if (DTACK_OE_DAC) begin
+            _DTACK <= _DTACK_DAC;
         end else begin
             _DTACK <= 1'b1;
         end
@@ -673,6 +724,8 @@ module top(
             BD <= BD_CPU;
         end else if (BD_OE_IO) begin
             BD <= BD_IO;
+        end else if (BD_OE_DAC) begin
+            BD <= BD_DAC;
         end else begin
             BD <= 16'b0;
         end
@@ -711,10 +764,6 @@ module top(
             _SFER = 1'b1;
         end
     end
-
-    assign _INT0 = 1'b1;
-    assign _INT1 = 1'b1;
-    assign _INT2 = 1'b1;
 
     assign _IRQ = 1'b1;
 
