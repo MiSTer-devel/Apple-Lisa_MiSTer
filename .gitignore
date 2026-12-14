@@ -64,6 +64,7 @@ references/
 *.img
 *.zip
 !sys/**/*.zip
+!/media/ProFile/ProFile-blanks.zip
 
 # Local simulator/build artifacts
 *.o
