@@ -31,7 +31,7 @@ the AM9512 FPU, the MMU, and the video state machine.
 The Lisa has a **soft power button**, and so does this core:
 
 - **Press `F11` to turn the Lisa on or off.** Like the real button, it asks the running software to shut down, so the Lisa turns off only once that software has finished saving and lets it go.
-- After the Lisa turns off, the picture stays frozen on its last frame. Press `F11` or use **Apply & Reset** to turn it back on.
+- Once the Lisa is off, the screen goes dark, just like a real Lisa's. Press `F11` or use **Apply & Reset** to turn it back on.
 - When you're done, **always power the Lisa off with `F11` before you quit the
   core or switch away.** This performs the Lisa's normal orderly shutdown, which
   flushes and parks the ProFile. If you just yank the core (reset / hard

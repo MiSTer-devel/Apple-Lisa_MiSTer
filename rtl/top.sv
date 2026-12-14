@@ -170,6 +170,7 @@ module top(
         input logic pll_locked, // DEBUG (bring-up ISSP): main_pll locked status
         output wire speed_4x,
         output logic pixel_ce, // DOTCK-rate pixel clock-enable for the MiSTer video scaler (CE_PIXEL)
+        output logic pixel_ce_raw, // same rate, kept running while the Lisa is off
 `ifdef LISA_TV525
         output wire tv_de, tv_line, tv_frame,
 `endif
@@ -395,6 +396,7 @@ module top(
 
     // Pixel clock-enable for the MiSTer scaler: one strobe per DOTCK (Lisa pixel).
     assign pixel_ce = dotck_en;
+    assign pixel_ce_raw = dotck_en_raw;
 
     // Expose the core's raw blanking signals; Lisa.sv reconstructs a clean
     // 720-wide horizontal DE window from them (VA_overflow = vertical blank,

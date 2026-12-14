@@ -264,7 +264,20 @@ module emu
     // CLK_VIDEO is the fast master; CE_PIXEL must strobe once per Lisa pixel
     // (DOTCK rate), otherwise the scaler samples 4x too fast and the HPS computes
     // a bogus (1x1) resolution. pixel_ce comes out of the core as dotck_en.
-    wire pixel_ce, speed_4x;
+    wire pixel_ce, pixel_ce_raw, speed_4x;
+
+    // The Lisa's power state (the COP's ON output), synchronized. While the
+    // Lisa is off the core freezes, video included, and the scaler would keep
+    // showing the last frame. Both builds show black instead, as a real Lisa's
+    // switched-off CRT would. Only the MiSTer-side picture changes; the
+    // emulated machine is untouched.
+    wire       lisa_on;
+    reg  [1:0] lisa_on_s = 2'b00;
+    always @(posedge clk_sys) lisa_on_s <= {lisa_on_s[0], lisa_on};
+    wire       lisa_off = !lisa_on_s[1];
+    // Pixel enable for the scaler side: the core's own while on, and the same
+    // DOTCK rate ungated while off so the stand-in raster keeps running.
+    wire       vid_ce = lisa_off ? pixel_ce_raw : pixel_ce;
 `ifdef LISA_TV525
     wire tv_de, tv_line, tv_frame;
     wire clk_tv, tv_locked;
@@ -286,7 +299,7 @@ module emu
 `else
     assign VGA_F1 = 0;
     assign CLK_VIDEO = clk_sys;
-    assign CE_PIXEL  = pixel_ce;
+    assign CE_PIXEL  = vid_ce;
 
 `endif
     wire _VSYNC_core;
@@ -370,6 +383,29 @@ module emu
     // real pulses in the blanking that MiSTer's sync_fix + scandoubler
     // understand. (A regenerated HS confused that chain and made the scaler
     // measure an ~11px active width.)
+    // Stand-in raster while the Lisa is off: the same line length, line count
+    // and vertical blank as the selected video ROM (measured from the VSROMs
+    // in simulation: H 896 dots x 379 lines, 15 blank; 3A 768 x 450, 19
+    // blank), with black pixels. It replaces the frozen core signals below,
+    // so the scaler sees an unchanged mode and just a dark screen.
+    wire [9:0] OFF_DOTS  = mode_3a ? 10'd768 : 10'd896;
+    wire [8:0] OFF_LINES = mode_3a ? 9'd450  : 9'd379;
+    wire [8:0] OFF_VIS   = mode_3a ? 9'd431  : 9'd364;
+    reg  [9:0] off_dot  = 10'd0;
+    reg  [8:0] off_line = 9'd0;
+    always_ff @(posedge clk_sys) if (pixel_ce_raw) begin
+        if (off_dot >= OFF_DOTS - 10'd1) begin
+            off_dot  <= 10'd0;
+            off_line <= (off_line >= OFF_LINES - 9'd1) ? 9'd0 : off_line + 9'd1;
+        end else
+            off_dot  <= off_dot + 10'd1;
+    end
+    // _HSYNC rises once per line (dot 64); VA flips at the line start, before
+    // that edge, so the anchoring below sees it on a line boundary.
+    wire hsync_n = lisa_off ? (off_dot >= 10'd64)    : _HSYNC_core;
+    wire va_now  = lisa_off ? (off_line >= OFF_VIS)  : dbg_va;
+    wire vid_bit = lisa_off ? 1'b0                   : VID_core;
+
     reg  [10:0] hcnt = 0;      // dots since line start (_HSYNC rising)
     reg  v_active = 0;
     // Vertical active = a COUNTER of exactly V_ACTIVE lines, anchored to the
@@ -397,17 +433,17 @@ module emu
     reg [9:0] vcnt = 10'd511;        // >=V_ACTIVE => vertically blanked
     reg [10:0] since_hs = 11'd2047;  // dots since raw _HSYNC rising
     reg hs_out = 1;                  // regenerated HS (active high pulse at origin)
-    always_ff @(posedge clk_sys) if (pixel_ce) begin
-        hs_de <= _HSYNC_core;
-        if (!hs_de && _HSYNC_core) begin          // raw _HSYNC rising = line marker
+    always_ff @(posedge clk_sys) if (vid_ce) begin
+        hs_de <= hsync_n;
+        if (!hs_de && hsync_n) begin          // raw _HSYNC rising = line marker
             since_hs <= 11'd0;
-            if (!dbg_va && va_line)               // VA just FELL: arm (skip this line)
+            if (!va_now && va_line)               // VA just FELL: arm (skip this line)
                 va_fell <= 1'b1;
             else if (va_fell) begin               // next line = first FULL active line
                 va_fell <= 1'b0; vcnt <= 10'd0;
             end else if (vcnt < 10'd511)
                 vcnt <= vcnt + 10'd1;
-            va_line <= dbg_va;
+            va_line <= va_now;
         end else if (since_hs != 11'd2047) begin
             since_hs <= since_hs + 11'd1;
         end
@@ -424,8 +460,8 @@ module emu
     // Line-buffer capture (write this line) + display read (previous line).
     // Both gated by pixel_ce; the read is registered (1-cycle latency), and DE
     // is delayed to match, so pixel and DE stay aligned within the fixed window.
-    always_ff @(posedge clk_sys) if (pixel_ce) begin
-        lbuf[{wr_sel, hcnt[9:0]}] <= VID_core;      // capture at dots-from-origin
+    always_ff @(posedge clk_sys) if (vid_ce) begin
+        lbuf[{wr_sel, hcnt[9:0]}] <= vid_bit;      // capture at dots-from-origin
         rd_bit  <= lbuf[{~wr_sel, rd_addr[9:0]}];   // read the completed line
         de_pipe <= in_de & v_active;
     end
@@ -441,11 +477,11 @@ module emu
     // after it is a full 720-wide DE.
     reg hs_dv = 1, va_dv = 0, va_armed = 0, vs_out_r = 0;
     reg [1:0] vs_cnt = 0;
-    always_ff @(posedge clk_sys) if (pixel_ce) begin
-        hs_dv <= _HSYNC_core;
-        va_dv <= dbg_va;
-        if (dbg_va && !va_dv) va_armed <= 1'b1;        // VA_overflow rose -> arm
-        if (!hs_dv && _HSYNC_core) begin               // _HSYNC rising = line boundary
+    always_ff @(posedge clk_sys) if (vid_ce) begin
+        hs_dv <= hsync_n;
+        va_dv <= va_now;
+        if (va_now && !va_dv) va_armed <= 1'b1;        // VA_overflow rose -> arm
+        if (!hs_dv && hsync_n) begin               // _HSYNC rising = line boundary
             if (va_armed) begin
                 vs_out_r <= 1'b1; vs_cnt <= 2'd0; va_armed <= 1'b0;
             end else if (vs_out_r) begin
@@ -572,6 +608,12 @@ module emu
         endcase
     end
 `ifdef LISA_TV525
+    // The TV raster free-runs on clk_tv and replays the last captured frame,
+    // so blanking for a powered-off Lisa happens here, at the output.
+    wire [23:0] tv_rgb;
+    reg  [1:0]  tv_off_s = 2'b11;
+    always @(posedge clk_tv) tv_off_s <= {tv_off_s[0], lisa_off};
+    assign {VGA_R,VGA_G,VGA_B} = tv_off_s[1] ? 24'd0 : tv_rgb;
     // Capture and DDR share clk_sys. Guest resets abort only capture.
     tv525_pipeline #(.FILTER_ENABLE(1)) crt_tv (
         .clk_source(clk_sys), .source_reset(!n_reset || tv_mem_reset),
@@ -581,7 +623,7 @@ module emu
         .source_rgb({vga_r_val,vga_g_val,vga_b_val}), .filter_mode(status[19:18]),
         .clk_mem(clk_sys), .inhibit(tv_mem_reset),
         .clk_tv(clk_tv), .reset_tv(tv_reset_pipe[1]),
-        .rgb({VGA_R,VGA_G,VGA_B}), .hs(VGA_HS), .vs(VGA_VS),
+        .rgb(tv_rgb), .hs(VGA_HS), .vs(VGA_VS),
         .de(VGA_DE), .field_id(VGA_F1), .csync_n(),
         .address(DDRAM_ADDR), .burstcount(DDRAM_BURSTCNT),
         .writedata(DDRAM_DIN), .byteenable(DDRAM_BE),
@@ -901,8 +943,6 @@ module emu
     // (key held down) would otherwise land as a second press and undo the
     // first. If no F11 event arrives for ~1.6 s (longer than any typematic
     // delay), a missed key-up is assumed and the next make counts again.
-    wire       lisa_on;
-    reg  [1:0] lisa_on_s = 2'b00;
     reg [27:0] pwron_cnt = 28'd0;
     reg        auto_pwr_done = 1'b0;
     reg [19:0] pwr_pulse = 20'd0;    // nonzero => _PWRSW asserted (a press in progress)
@@ -912,7 +952,6 @@ module emu
     wire      ps2_evt = ps2_key[10] != ps2_tgl_d;
     wire       f11_evt = ps2_evt && !ps2_key[8] && ps2_key[7:0] == 8'h78;
     always @(posedge clk_sys) begin
-        lisa_on_s <= {lisa_on_s[0], lisa_on};
         if (!pwron_cnt[27]) pwron_cnt <= pwron_cnt + 28'd1;
         if (pwron_cnt[25] && !auto_pwr_done) begin          // one automatic power-on press
             auto_pwr_done <= 1'b1;
@@ -1076,6 +1115,7 @@ module emu
 
         .pll_locked(pll_locked), // DEBUG (bring-up ISSP)
         .pixel_ce(pixel_ce), // DOTCK-rate pixel enable -> CE_PIXEL
+        .pixel_ce_raw(pixel_ce_raw), // same, ungated by power (stand-in raster)
 `ifdef LISA_TV525
         .tv_de(tv_de), .tv_line(tv_line), .tv_frame(tv_frame),
 `endif
