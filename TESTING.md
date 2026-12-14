@@ -1,8 +1,52 @@
 # Lisa hardware test checklist
 
-**Short session? Start with the [HDD-only checks](#hdd-only-checks).**
-They separate hard-disk boot failures from installer and floppy problems.
-Then run the full tests below. Record the last successful step even if a guest stalls.
+**Start with the two floppy failures below.** Hardware reports confirm that
+4× worked during floppy loads and all ProFiles tried booted, including
+UniPlus+, Workshop and an existing Office System installation. The exact
+build, ROM overrides and speed for each guest were not recorded. Fresh
+installs and write persistence remain separate checks.
+
+## Open hardware failures
+
+### 1. Twiggy starts reading Office System I, then displays 39
+
+- [ ] With stock H, I/O ROM 40 and **5 MHz**, choose **Apply & Reset**.
+      Check the displayed ROM pair. Mount a copy of `t001_Office_System_I.dc42`
+      as **Floppy (Twiggy)** and select the **lower** drive (Alt+2).
+      Time from drive selection to the error. Photograph the icon and number.
+- [ ] Repeat with a different bootable Twiggy disk if available. The local
+      `t001.dc42` and `t001_Office_System_I.dc42` have identical data and tags.
+      If 5 MHz works, change only speed and repeat at 20 MHz.
+
+[Apple’s boot ROM manual, Appendix A](https://mirrors.apple2.org.za/www.bitsavers.org/pdf/apple/lisa/Lisa_Boot_ROM_Manual_V1.3_Feb84.pdf#page=22)
+lists 39 as a disk controller timeout. Rev H’s `SETTYPE` recognizes ROM
+40 as a Lisa 1. Check command acceptance and completion before changing
+CPU ROMs. The [ROM test](tests/tb_twiggy_rom.sv) bypasses the serial
+shift register and P6A, so it cannot establish that a guest read completes.
+
+### 2. LisaWrite Dictionary fails on the second disk
+
+The application and paper example copied successfully from a matching set.
+The Dictionary copy started but the second disk was rejected. The exact
+message is unknown.
+
+- [ ] Use a disposable copy of the same LOS installation and the same
+      matched pair. Select H, A8, Sony 400K and 5 MHz. First mount disk 2
+      by itself. Record whether LOS recognizes it and can open its window.
+      Eject it through LOS before mounting disk 1.
+- [ ] Start the Dictionary copy. At the request for disk 2, note whether
+      disk 1 ejects automatically. Wait for eject and idle, insert disk 2
+      through **Floppy (Sony)** and capture the exact prompt or error.
+      Record whether the new disk appears, and whether a retry succeeds.
+- [ ] If only the mid-copy change fails, try a second multi-disk operation
+      such as Workshop 1 → 2 on a fresh ProFile. If 5 MHz succeeds, repeat
+      the Dictionary test at 20 MHz from the same starting copies.
+      Verify success by using the Dictionary after restarting LisaWrite.
+
+## Remaining regression tests
+
+Use the [HDD-only checks](#hdd-only-checks) for quick boot comparisons.
+Then use the following order for persistence and installation tests.
 
 | Priority | Test | What to report |
 | --- | --- | --- |
