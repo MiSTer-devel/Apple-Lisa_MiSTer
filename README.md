@@ -20,6 +20,9 @@ the AM9512 FPU, the MMU, and the video state machine.
 
 ## Quick start
 
+Testing a new core? See the [hardware checklist and guest installation steps](TESTING.md)
+for Office System, Pascal Workshop, XENIX and UniPlus+.
+
 1. Copy `Apple-Lisa.rbf` to `/media/fat/_Computer/` (or wherever you keep cores)
    on your MiSTer SD card.
 2. Put ProFile hard‑disk images under `/media/fat/games/Apple-Lisa/`.
