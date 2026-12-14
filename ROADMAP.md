@@ -67,6 +67,26 @@ dump is different.
 **Separate follow-up** — implement blank-disk formatting and address-field
 writes. Use preformatted images for these tests.
 
+### OSD cleanup after Twiggy
+
+**Deferred until Twiggy image support is implemented.** Follow the
+Macintosh cores' menu layout while keeping Lisa firmware and drive
+controls accessible. Preserve existing status bits and mount slots so
+saved configurations continue to work.
+
+| Page | Controls in order |
+| --- | --- |
+| Main | HDD, Floppy (Sony) or Floppy (Twiggy), then RAM and CPU Speed (5, 10, 15, 20 MHz), then Video, Advanced and Reset & Apply |
+| Video | Aspect Ratio, Scale, Monitor (Paper White, Green CRT, Amber CRT). On TV525, replace Aspect Ratio and Scale with CRT Filter. |
+| Advanced | CPU ROM (H, 3A) and Load CPU ROM, then I/O ROM (A8, 40) and Load I/O ROM, then XL RAM, Floppy Type (Sony, Twiggy) and Sony Drive (400K, 800K) |
+
+Show only the active floppy mount. Disable Sony Drive for Twiggy, XL RAM
+for H, and standard RAM while an XL override is active. Check how Twiggy
+selects the drive interface before separating Floppy Type from I/O ROM.
+Implement manual ROM loading for both selectors and verify which bank
+each load replaces. Test saved settings, media mounts and Reset & Apply
+with both drive types and both video builds.
+
 ## 3. MacWorks Plus II and the PFG
 
 Identify how Plus II detects the programmable frequency generator and
