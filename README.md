@@ -56,6 +56,15 @@ ProFile images live in `/media/fat/games/Apple-Lisa/` and are
 </mistergamedescription>
 ```
 
+The core reports the number of complete 532-byte blocks in the raw image.
+It rejects empty files, partial blocks and counts above 16,777,214. The last
+512-byte host sector can be partial. Wait for disk activity to stop before
+changing images, as a swap cancels pending transfers.
+
+A 50,118,656-byte image contains 94,208 blocks. The stock Lisa Office System
+ProFile driver treats counts above 30,000 as a 5 MB drive. To use the full
+image, use a system with the [large-drive driver patch](https://github.com/alexthecat123/LisaSourceCompilation#readme).
+
 ### Mounting a floppy disk (Sony 400K or experimental 800K)
 
 By default the core emulates the Lisa's internal **Sony 400K 3.5″ floppy drive** (slot `S1`,

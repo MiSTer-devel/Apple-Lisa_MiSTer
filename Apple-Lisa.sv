@@ -901,8 +901,9 @@ module emu
         .sd_buff_addr(sd_buff_addr),
         .sd_buff_dout(sd_buff_dout),
         .sd_buff_din(sd_buff_din[0]),
-        .sd_buff_wr(sd_buff_wr),
+        .sd_buff_wr(sd_buff_wr && sd_ack[0]),
         .img_mounted(img_mounted[0]),
+        .img_readonly(img_readonly),
         .img_size(img_size)
     );
 
