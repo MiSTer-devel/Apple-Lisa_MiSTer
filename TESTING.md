@@ -1,9 +1,8 @@
 # Lisa hardware test checklist
 
-**Short session? Do 1 and 2 first.** A known installation separates a storage
-regression from a bad installer. Workshop then exercises the Sony drive and
-ProFile together through repeated ejects, writes and a hard-disk boot.
-These are proposed hardware checks. A boot prompt counts as progress, not a pass.
+**Short session? Start with the [HDD-only checks](#hdd-only-checks).**
+They separate hard-disk boot failures from installer and floppy problems.
+Then run the full tests below. Record the last successful step even if a guest stalls.
 
 | Priority | Test | What to report |
 | --- | --- | --- |
@@ -19,15 +18,16 @@ If testing **Twiggy**, do 1, then go straight to 5.
 ## Set up once
 
 - Record the RBF filename and build date. Use the standard core, stock ROMs
-  (check for automatic overrides), **5 MHz**, **1 MB** RAM and **Advanced →
+  (check for automatic overrides such as `boot0.rom`, `boot1.rom` and
+  `boot.rom`), **5 MHz**, **1 MB** RAM and **Advanced →
   CPU ROM H, I/O ROM A8 (Sony), Sony Drive 400K**. Leave XL RAM off.
   Choose **Apply & Reset**. If a listed option is missing, note the build.
 - Keep originals offline. Put writable copies in separate guest folders under
-  `/media/fat/games/Apple-Lisa/`. Extract a **fresh** target per installer
+  `/media/fat/games/Apple-Lisa/`. **For fresh installs only**, extract a new target
   from [ProFile-blanks.zip](media/ProFile/ProFile-blanks.zip), rename it
   for the guest and select the extracted image under **HDD**. Installation
   can erase the entire mounted disk. Check any auto-mounted disk before proceeding.
-- Select the first floppy under **Floppy (Sony)**. Use tagged 400K DC42
+- For floppy boot, select the first disk under **Floppy (Sony)**. Use tagged 400K DC42
   copies (419,284 bytes). Choose **Apply & Reset** with the media mounted.
   During self-test press **Alt+2** (top row, Lisa Apple+2) to boot floppy.
   If the startup menu appears, select the floppy icon. If you missed it,
@@ -37,6 +37,25 @@ If testing **Twiggy**, do 1, then go straight to 5.
   cleanly, wait for writes to finish, then reload the core and boot the same
   HDD without a floppy. **F11** is the Lisa power button. Follow Unix shutdown
   instructions before leaving the core. Never reset during a write.
+
+## HDD-only checks
+
+Use working copies of existing images. Leave the floppy empty. Mount one
+copy under **HDD** before guest startup, choose **Apply & Reset**, and
+let the Lisa boot from the ProFile. Shut down cleanly between tests.
+These example filenames identify candidates, not verified working disks.
+
+| Image | Action and checkpoint |
+| --- | --- |
+| `Lisa Office System 3.1 5MB.image` | Reach the desktop. Save a document and reopen after shutdown and restart. Repeat with the 10 MB `Lisa Office System 3.1.image`. |
+| `UniPlus ProFile 10M.image` | At the standalone colon prompt enter `w(0,2501)unix` and press Return. At a shell try `ls /` and `cat /READ.THIS`. Expect the Lisa UNIX System V introduction. Repeat with `UniPlus.image` if needed. |
+| `Xenix 3.0 5MB.image` | At the boot colon prompt enter `pf(0,0)xenix` and press Return. Record whether you reach maintenance mode or login. Try `Xenix 3.0.image` for comparison. |
+| `Workshop 3.0.image` | Reach the Workshop command line, set the clock if prompted and try the Editor save and reopen test in section 2. |
+
+For Unix, capture the boot prompt, last kernel line and whether the keyboard
+responds. A login prompt is a useful result even without credentials. If an
+installer offers to initialize the disk, stop. Reserve `copy`, `hdinit` and
+installation commands for fresh targets. Sections 3 and 4 link the guest manuals.
 
 ## 1. Office System control
 
@@ -58,7 +77,8 @@ If testing **Twiggy**, do 1, then go straight to 5.
 
 Use a fresh 10 MB ProFile and the nine numbered Workshop Pascal disks
 in the Bitsavers archive under `bits/Apple/Lisa/workshop_3.0/`.
-Use **writable** copies, including disk 1. Skip the Mac supplements and 3.9 update.
+The same disks may be named `Lisa Pascal Workshop 3.0 Disk 1.dc42` through
+`Disk 9.dc42`. Use **writable** copies, including disk 1. Skip the Mac supplements and 3.9 update.
 
 1. Boot `688-0036_Pascal_Workshop_3.0_1.dc42`. Click **Install** and choose
    the disposable ProFile as the startup disk. Accept initialization only
@@ -76,8 +96,9 @@ See the [Workshop User’s Guide, §1.2.3](https://bitsavers.org/pdf/apple/lisa/
 
 Use a fresh **5 MB** ProFile. Use the Bitsavers set
 `bits/Apple/Lisa/xenix_3.0_rel1.0/Xenix_Sys_#7118/` throughout.
-Keep the other numbered set, development
-tools and text processing disks separate.
+The equivalent `Xenix System Disks #7118` folder uses `Boot Disk.dc42` and
+`OS Disk 1.dc42` through `OS Disk 7.dc42`. Keep the other numbered set,
+development tools and text processing disks separate.
 
 1. Boot `boot.dc42`. At the floppy prompt enter `hdinit` and press Return.
    Confirm the disposable target and answer **5** for its capacity in MB.
