@@ -28,11 +28,11 @@ module CPU_board(
     output logic _SL2,
     output logic _SH2,
     input wire _INT0, // open-collector, pulled up on CPU board
-    output wire _IAK0, // open-collector, i guess supposed to be pulled up on card
+    output wire _IAK0, // open-collector on the real board; driven both ways here
     input wire _INT1, // open-collector, pulled up on CPU board
-    output wire _IAK1, // open-collector, i guess supposed to be pulled up on card
+    output wire _IAK1, // open-collector on the real board; driven both ways here
     input wire _INT2, // open-collector, pulled up on CPU board
-    output wire _IAK2, // open-collector, i guess supposed to be pulled up on card
+    output wire _IAK2, // open-collector on the real board; driven both ways here
     input wire _RSIR, // open-collector, pulled up on CPU board
     input wire _KBIR, // open-collector, pulled up on CPU board
     input logic _IOIR, // open-collector, pulled up on i/o and CPU board
@@ -386,7 +386,6 @@ module CPU_board(
     // This is pretty simple; if FC0-2 are all high, then we need to assert IAK to acknowledge an interrupt
     assign IAK = FC[0] & FC[1] & FC[2];
     // Now we just need to figure out which interrupt to acknowledge, which we do with a decoder
-    assign _IAK0 = (IAK & A[3] & !A[2] & A[1]) ? 1'b0 : 1'bz;
     logic [7:0] _IAK_decoded;
     decoder_3to8 IAK_decoder(
     // The decoder takes the low three address bits
@@ -397,10 +396,12 @@ module CPU_board(
     .G1(1'b1),
     ._Y(_IAK_decoded)
     );
-    // Now we test the appropriate bits in the decoded output to see what to do, setting each _IAK to either 0 or high-z accordingly
-    assign _IAK0 = _IAK_decoded[5] ? 1'bz : 1'b0;
-    assign _IAK1 = _IAK_decoded[4] ? 1'bz : 1'b0;
-    assign _IAK2 = _IAK_decoded[3] ? 1'bz : 1'b0;
+    // Drive the slot acknowledges high when idle. Quartus ignores the tri1
+    // pull-ups in top.sv on internal nets, so a 0/z driver read as constant
+    // 0 and a LisaDAC saw an acknowledge (and pulled VPA) on every cycle.
+    assign _IAK0 = _IAK_decoded[5];
+    assign _IAK1 = _IAK_decoded[4];
+    assign _IAK2 = _IAK_decoded[3];
     // The other 5 bits of the output all generate _VPA, so pull it from high-z to low if any of them are set
     // We have to do the _VPA open-collecter muxing outside of the CPU module since other modules drive VPA too
     // This is just a weird limitation of the synthesizer, so we have to make an OE signal for VPA too

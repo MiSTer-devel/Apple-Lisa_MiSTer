@@ -211,11 +211,11 @@ module top(
     logic _SL2;
     logic _SH2;
     tri1 _INT0;
-    tri1 _IAK0;
+    wire _IAK0;
     tri1 _INT1;
-    tri1 _IAK1; 
+    wire _IAK1;
     tri1 _INT2; 
-    tri1 _IAK2; 
+    wire _IAK2;
     tri1 _RSIR; 
     tri1 _KBIR; 
     logic _IOIR; // Original is open-collector, we're making it a regular logic signal instead, so unidirectional now (out of I/O, into CPU)
