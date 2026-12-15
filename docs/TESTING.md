@@ -27,7 +27,7 @@ the return address on the misplaced page-zero stack. The 6504 restarted
 before raising FDIR. Restoring the stack to page one let the read finish.
 
 Run `bash tests/fdc_boot.sh /path/to/t001_Office_System_I.dc42` from the
-repository root with Verilator. The [controller test](tests/tb_fdc_boot.cpp)
+repository root with Verilator. The [controller test](../tests/tb_fdc_boot.cpp)
 replays Rev H's commands, checks FDIR at VIA PB4 and compares all 12 tag
 and 512 data bytes. It reads the padded image without modifying it.
 Use `bash tests/fdc_boot.sh sony` for the synthetic 400K control. These
@@ -70,7 +70,7 @@ If testing **Twiggy**, do 1, then go straight to 5.
   Choose **Apply & Reset**. If a listed option is missing, note the build.
 - Keep originals offline. Put writable copies in separate guest folders under
   `/media/fat/games/Apple-Lisa/`. **For fresh installs only**, extract a new target
-  from [ProFile-blanks.zip](media/ProFile/ProFile-blanks.zip), rename it
+  from [ProFile-blanks.zip](../media/ProFile/ProFile-blanks.zip), rename it
   for the guest and select the extracted image under **HDD**. Installation
   can erase the entire mounted disk. Check any auto-mounted disk before proceeding.
 - For floppy boot, select the first disk under **Floppy (Sony)**. Use tagged 400K DC42
@@ -195,7 +195,7 @@ If A rejects the machine or requests activation, record the message and stop.
 - [ ] **3A + A8 + 800K** — boot MacWorks Plus from 400K and copy enough
       data to exceed 400K on a formatted 800K disk. Remount and verify the
       last file. Check that the 400K setting rejects the 800K image.
-- [ ] **TV525 only** — compare [H and 3A framing](README.md#experimental-480i-crt-build),
+- [ ] **TV525 only** — compare [H and 3A framing](../README.md#experimental-480i-crt-build),
       OSD readability and sync during disk activity. Try higher CPU speeds
       only after recording a 5 MHz result.
 

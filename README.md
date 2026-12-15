@@ -20,7 +20,7 @@ the AM9512 FPU, the MMU, and the video state machine.
 
 ## Quick start
 
-Testing a new core? See the [hardware checklist and guest installation steps](TESTING.md)
+Testing a new core? See the [hardware checklist and guest installation steps](docs/TESTING.md)
 for Office System, Pascal Workshop, XENIX and UniPlus+.
 
 1. Copy `Apple-Lisa.rbf` to `/media/fat/_Computer/` (or wherever you keep cores)
@@ -113,14 +113,14 @@ missing final byte if the host pads it.
 
 - **RAM Size** — 512 KB / 1 MB / 1.5 MB / 2 MB. **Note:** the Lisa needs at least
   1 MB for the Office System; 512 KB is only useful for the boot ROM diagnostics.
-- **XL RAM** (3A only) — experimental MacWorks expansion. Select **3A**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified. See the [upgrade roadmap](ROADMAP.md) for the test plan and remaining work.
+- **XL RAM** (3A only) — experimental MacWorks expansion. Select **3A**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified. See the [upgrade roadmap](docs/ROADMAP.md) for the test plan and remaining work.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, 3×, or experimental 4× (~20 MHz).
   The higher speeds also increase the video refresh rate. If you see display
   artifacts or instability at 4×, switch back to 3×.
 - **Aspect Ratio / Scale** — standard MiSTer scaler options. "Original" gives the Lisa's ~4:3 screen for 720×364, or square pixels for 608×431.
 - **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
 - **Monitor** — paper‑white, green, or amber CRT emulation.
-- **LisaDAC** (Advanced) — fits a Neville & Steele LisaDAC sound card in an expansion slot, so Mac programs under MacWorks Plus can play sound. Choose **Slot 2**, use **Apply & Reset**, and install the card's **LisaDAC Startup** INIT in MacWorks Plus. See [LISADAC.md](LISADAC.md). Hardware testing is pending.
+- **LisaDAC** (Advanced) — fits a Neville & Steele LisaDAC sound card in an expansion slot, so Mac programs under MacWorks Plus can play sound. Choose **Slot 2**, use **Apply & Reset**, and install the card's **LisaDAC Startup** INIT in MacWorks Plus. See [LISADAC.md](docs/LISADAC.md). Hardware testing is pending.
 
 ### Experimental 480i CRT build
 

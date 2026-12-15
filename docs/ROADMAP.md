@@ -34,8 +34,8 @@ The 3.875 MB setting suppresses accesses from `$3E0000` through `$3FFFFF`.
 The 1989 notes describe a conflict through 1.0.15. The first Plus release
 that resolves it is unknown. Keep both capacities selectable.
 
-1. Run both modes of [tb_xl_ram](tests/tb_xl_ram.sv) and the SDRAM
-   [video timing test](tests/tb_video.sv) using their header commands.
+1. Run both modes of [tb_xl_ram](../tests/tb_xl_ram.sv) and the SDRAM
+   [video timing test](../tests/tb_video.sv) using their header commands.
 2. Check Quartus setup and hold across corners, especially the paths to
    SDRAM address and command pins. Start hardware checks at 1×.
 3. Use Apply & Reset, allow the full cold memory test to finish, and check detected capacity. Use a diagnostic to write distinct patterns 2 MB apart, verify both, and check video pages in both banks. Avoid writing live system or framebuffer memory during guest tests.
@@ -52,8 +52,8 @@ routine at `$1405` probes SIDES (register 12) and reports format `$02` or
 RDDATA1. Keep this ROM for the upgrade. An original single-sided A8
 dump is different.
 
-1. Run [the firmware probe](tests/tb_sony_rom.sv) and
-   [the media bench](tests/tb_sony_media.sv) using their header commands.
+1. Run [the firmware probe](../tests/tb_sony_rom.sv) and
+   [the media bench](../tests/tb_sony_media.sv) using their header commands.
    The probe models sense data on D7. The media bench injects decoded
    writes at the cache. Serial timing still needs a guest test.
 2. Check Quartus timing, then boot a known 400K Lisa disk at 1× with
