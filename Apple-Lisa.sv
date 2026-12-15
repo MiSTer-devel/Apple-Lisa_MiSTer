@@ -448,15 +448,15 @@ module emu
     // (reset hcnt at its rising edge), horizontal active = a 720-dot window at a
     // tunable offset h_de_start; vertical = a fixed 364-line counter clocked by
     // _HSYNC and anchored to VA_overflow's (clean) falling edge.
-    // The FIRST active line after VA_overflow falls is a short/transition line
-    // (~751 dots vs 895) — VA falls mid-line. video_freak/ascal measure that
-    // first line, so we SKIP it: anchor the 363-line active window on the line
-    // AFTER VA falls, so the first measured line is a full 895-dot line.
-    // 363 of the H ROM's 364 lines, 430 of the 3A ROM's 431 (first one skipped).
-    wire [9:0] V_ACTIVE = mode_3a ? 10'd430 : 10'd363;
+    // VA_overflow falls mid-line, and the picture's first word is fetched later
+    // on that same line (simulated against both VSROMs: row 0 loads at dot 214
+    // (H) or 182 (3A) of the line before the _HSYNC that first sees VA low).
+    // The display reads the previous line's capture, so the window opens on
+    // that _HSYNC and every row is shown. DE comes from the fixed window, so
+    // there is no short first line to skip any more; skipping one dropped row 0.
+    wire [9:0] V_ACTIVE = mode_3a ? 10'd431 : 10'd364;
     reg hs_de = 1;
     reg va_line = 1;                 // VA_overflow sampled at previous line
-    reg va_fell = 0;                 // VA fell last line -> anchor on THIS one
     reg [9:0] vcnt = 10'd511;        // >=V_ACTIVE => vertically blanked
     reg [10:0] since_hs = 11'd2047;  // dots since raw _HSYNC rising
     reg hs_out = 1;                  // regenerated HS (active high pulse at origin)
@@ -464,11 +464,9 @@ module emu
         hs_de <= hsync_n;
         if (!hs_de && hsync_n) begin          // raw _HSYNC rising = line marker
             since_hs <= 11'd0;
-            if (!va_now && va_line)               // VA just FELL: arm (skip this line)
-                va_fell <= 1'b1;
-            else if (va_fell) begin               // next line = first FULL active line
-                va_fell <= 1'b0; vcnt <= 10'd0;
-            end else if (vcnt < 10'd511)
+            if (!va_now && va_line)               // VA just FELL: row 0 shows now
+                vcnt <= 10'd0;
+            else if (vcnt < 10'd511)
                 vcnt <= vcnt + 10'd1;
             va_line <= va_now;
         end else if (since_hs != 11'd2047) begin
