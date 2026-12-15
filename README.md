@@ -124,10 +124,9 @@ missing final byte if the host pads it.
 
 ### Experimental 480i CRT build
 
-Open `Apple-Lisa_TV525.qpf` with the standalone `TV525` checkout beside
-this repository (tested with `ee34d2c`). The normal `Apple-Lisa.qpf` build
-has no TV525 dependency. The CRT build uses a separate 27 MHz PLL and
-reserves DDR bytes `0x21800000–0x21BFFFFF` immediately after the scaler.
+Open `Apple-Lisa_TV525.qpf` with the standalone `TV525` checkout beside this repository; it compiles the TV525 RTL from there. The normal `Apple-Lisa.qpf` build has no TV525 dependency. The CRT build uses a separate 27 MHz PLL and reserves DDR bytes `0x21800000–0x21BFFFFF` immediately after the scaler.
+
+Both projects compile the same Lisa RTL, so any change to it needs both rebuilt. Build them as a pair: `scripts\build-changed.ps1 -Only Apple-Lisa_MiSTer` in the workspace starts both projects, and `scripts\push-core.ps1 Apple-Lisa_MiSTer` deploys every build finished within two hours of the newest. After a GUI build of one, check the other with `build-changed.ps1 -DryRun`. That check only sees this repository, so also rebuild the CRT core after changes in the `TV525` checkout.
 
 For MacWorks XL, select **3A**, **1×**, then **Apply & Reset**. Use a 15 kHz display and leave MiSTer's VGA scaler and VGA framebuffer off. The analog output runs at 59.94 fields per second. HDMI scales the same 4:3 interlaced canvas. **CRT Filter** replaces Aspect Ratio and Scale. Strong is the default. Compare Strong, Adaptive, None and Mild on menu text, horizontal rules and the desktop pattern. None preserves individual rows.
 
