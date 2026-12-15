@@ -1858,7 +1858,7 @@ module IO_board(
             end
         end
     end
-    `ifndef SIMULATION
+    `ifdef LISA_DEBUG
     // The bring-up ISSP "LIO" (pen_fall_cnt, cmdu_edge_cnt, kv_wr/rd_cnt,
     // pp_io_nz) is removed for release: its pp_io_nz capture sat on the
     // CPU-address -> I/O-decode critical path. The dbg_* registers above now
@@ -2120,7 +2120,7 @@ module IO_board(
             dbg_l_out_last <= L_COP_out;
         end
     end
-    `ifndef SIMULATION
+    `ifdef LISA_DEBUG
     altsource_probe #(
         .sld_auto_instance_index ("YES"), .sld_instance_index (0),
         .instance_id ("LCOP"), .probe_width (64), .source_width (1),

@@ -2,7 +2,7 @@
 // TEMPORARY bring-up instrumentation. Exposes core liveness over JTAG via the
 // In-System Sources & Probes IP (read with quartus_stp), and lets us override
 // the DOTCK speed-select and force the core "on" live, so hypotheses can be
-// tested without recompiling. Remove once bring-up is done (see todo.md).
+// tested without recompiling. Instantiated only when LISA_DEBUG is defined.
 //
 // PROBE (32-bit, read-only) layout:
 //   [31:24] vsync_cnt   - increments on each _VSYNC falling edge (frame counter)

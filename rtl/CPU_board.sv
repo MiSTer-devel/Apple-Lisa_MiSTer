@@ -1513,7 +1513,7 @@ module CPU_board(
             end
         end
     end
-    `ifndef SIMULATION
+    `ifdef LISA_DEBUG
     altsource_probe #(
         .sld_auto_instance_index ("YES"), .sld_instance_index (0),
         .instance_id ("LCPU"), .probe_width (64), .source_width (1),

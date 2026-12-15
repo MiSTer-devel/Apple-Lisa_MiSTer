@@ -1,5 +1,10 @@
 // Lisa.sv
 // Top-Level wrapper module for Apple Lisa on MiSTer FPGA
+//
+// Bring-up instrumentation (In-System Sources & Probes over JTAG, decoded by
+// the scripts in debug/) is compiled only when LISA_DEBUG is defined, e.g.
+//   set_global_assignment -name VERILOG_MACRO "LISA_DEBUG=1"
+// in the project's .qsf. Release builds leave it undefined.
 
 `timescale 1 ps / 1 ps
 
@@ -534,6 +539,7 @@ module emu
     end
     wire _VSYNC_out = vs_out_r;
 
+`ifdef LISA_DEBUG
     // DEBUG (ISSP "LVID"): comprehensive per-frame structure measurement,
     // latched at regenerated-VS rising. Stop guessing — measure the raw signals:
     //   LVID probe (32b): {first_w[11:0], n_lines[9:0], first_de_pos[9:0]}
@@ -613,14 +619,14 @@ module emu
             per_max_lat <= per_max; per_max <= 0;
         end
     end
-    // LVI2 (secondary video-measurement probe) removed: video is solved and the
-    // device is at routing capacity — dropping it prunes the vid_l/vid_r/per_min
-    // frame-measurement chain to free ALMs/routing for the ProFile-debug probes.
     altsource_probe #(
         .sld_auto_instance_index ("YES"), .sld_instance_index (0),
         .instance_id ("LVID"), .probe_width (32), .source_width (16),
         .source_initial_value ("0"), .enable_metastability ("NO")
     ) u_vid_probe ( .source(vid_src), .probe(vid_dbg), .source_clk(clk_sys), .source_ena(1'b1) );
+`else
+    assign vid_src = 16'd0;  // built-in raster defaults
+`endif
 
 `else
     wire rd_bit = VID_core;
@@ -831,6 +837,7 @@ module emu
     wire kbd_out_eff = kbd_mute ? 1'b1 : kbd_out_sig;
     assign kbd_serial_wire = kbd_line_out_top & kbd_out_eff;
 
+`ifdef LISA_DEBUG
     // DEBUG (bring-up ISSP "LKBD"): adapter-side view of the keyboard line —
     // is our USB adapter driving it low, and does the shared net follow?
     reg [7:0] kbdsig_edges = 0, kbdwire_edges = 0;
@@ -847,6 +854,9 @@ module emu
         .source_initial_value ("0"), .enable_metastability ("NO")
     ) u_kbd_probe ( .source(kbd_mute), .probe({kbdsig_edges, kbdwire_edges,
         kbd_out_sig, kbd_serial_wire, 14'd0}), .source_clk(clk_sys), .source_ena(1'b1) );
+`else
+    assign kbd_mute = 1'b0;
+`endif
 
     // Mouse Adaptor
     wire [6:0] m_lisa_quad;
@@ -861,6 +871,7 @@ module emu
     end
 
     // Use usbclk from the clock_divider module (via top's usbclk output)
+`ifdef LISA_DEBUG
     // DEBUG (ISSP "LMOU"): confirm mouse events reach the adapter. Counts
     // report pulses actually consumed on usbclk_en ticks, packet toggles, and
     // shows the last dx/dy/buttons. If pkt_cnt climbs when you move the mouse
@@ -877,6 +888,7 @@ module emu
     ) u_mou_probe ( .source(), .probe({ mou_pkt_cnt, mou_rep_cnt,
         ps2_mouse[15:8], ps2_mouse[23:16], ps2_mouse[7:0], mouse_report_pend, 7'd0 }),
         .source_clk(clk_sys), .source_ena(1'b1) );
+`endif
 
     usb_mouse_interface mouse_adapter_i (
         .clk_sys(clk_sys),

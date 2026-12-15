@@ -379,7 +379,7 @@ module top(
     wire c5m_en   = c5m_en_raw   & on_eff;
     wire sccck_en = sccck_en_raw & on_eff;
 
-    `ifndef SIMULATION
+    `ifdef LISA_DEBUG
     debug_issp u_debug_issp (
         .clk_sys(clk_sys),
         .pll_locked(pll_locked),

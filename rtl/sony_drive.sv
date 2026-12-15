@@ -1161,7 +1161,7 @@ module sony_drive #(
         dbg_rd_word        // [15:0]
     };
 
-`ifndef SIMULATION
+`ifdef LISA_DEBUG
     altsource_probe #(
         .instance_id ("LFLP"), .probe_width (64), .source_width (32),
         .source_initial_value ("0"), .enable_metastability ("NO")
@@ -1178,7 +1178,7 @@ module sony_drive #(
     ) u_flp2_probe ( .source(), .probe(flp2_probe),
         .source_clk(clk_sys), .source_ena(1'b1) );
 `else
-    assign flp_src = 32'd0;   // sim: overrides off, defaults apply
+    assign flp_src = 32'd0;   // overrides off, defaults apply
     assign buf_src = 12'd0;
 `endif
 
