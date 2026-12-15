@@ -21,6 +21,8 @@
 
 
 module IOROM_2732 #(parameter ROM_file="ROM.mem") ( 
+    input logic clk_sys,
+    input logic read_en,
     input logic [11:0] A,
     input logic _OE,
     input logic _CE,
@@ -42,8 +44,11 @@ module IOROM_2732 #(parameter ROM_file="ROM.mem") (
     // An internal enable signal
     logic _EN;
 
-    // Always make D_int the data at the current ROM address
-    assign D_int = ROM_array[A];
+    // Capture the byte in parallel with the 6504 address register.
+    always_ff @(posedge clk_sys) begin
+        if (read_en)
+            D_int <= ROM_array[A];
+    end
     // And make _EN the OR of the two enable signals so that it's only true (active low) if both _OE and _CE are true
     assign _EN = _OE | _CE;
 

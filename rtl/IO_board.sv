@@ -43,6 +43,7 @@ module IO_board(
     output logic _BG0,
     input logic _BG,
     input logic [15:0] BD_in,
+    input wire [7:0] BD_write,
     output logic [15:0] BD_out,
     output logic BD_OE,
     input wire [12:1] A,
@@ -112,6 +113,10 @@ module IO_board(
     output logic [2:0] VC, // 3-bit volume control for the external speaker amp
     
     input logic IO_ROM_SEL, // Selects whether the I/O board uses ROM revision A8 or 40
+    output wire [11:0] io_addr,
+    output wire io_read,
+    input wire [15:0] io_data,
+    input wire io_override,
 
     // RTC clock seeding: at boot, before the auto power-on press, a small
     // sequencer drives the real COP421 with the clock-set command sequence so
@@ -157,10 +162,12 @@ module IO_board(
     logic [7:0] FD_out_unlatched;
     logic RW_FDC_latched;
     logic _RW_FDC_unlatched;
+    logic [3:0] FDC_counter_clock_enables_rising;
+    wire fdc_phi = FDC_counter_clock_enables_rising[2] & c16m_en;
 
     cpu FDC_6504(
         .clk(clk_sys), // Clock is clk_sys
-        .phi(FDC_counter_clock_enables_rising[2] & c16m_en), // And we use FDC_counter[2] as the clock enable
+        .phi(fdc_phi),
         .reset(~_RESET), // Reset comes from systemwide _RESET
         .AB(MA_unlatched), // This core expects synchronous RAM, so we'll latch the RAM address
         .DI(FD_in), // Data input/output buses
@@ -173,14 +180,11 @@ module IO_board(
 
     // Forward the unlatched address, data, and R/W signals to the latched versions on the rising edge of the PHI2 clock (FDC_counter[2])
     // Use C16M to clock the FF, but FDC_counter[2] as a clock enable
-    logic [3:0] FDC_counter_clock_enables_rising;
     always_ff @(posedge clk_sys) begin
-        if (c16m_en) begin
-            if (FDC_counter_clock_enables_rising[2]) begin
-                MA <= MA_unlatched;
-                FD_out <= FD_out_unlatched;
-                RW_FDC <= ~_RW_FDC_unlatched;
-            end
+        if (fdc_phi) begin
+            MA <= MA_unlatched;
+            FD_out <= FD_out_unlatched;
+            RW_FDC <= ~_RW_FDC_unlatched;
         end
     end
 
@@ -207,11 +211,13 @@ module IO_board(
     logic _FDC_RAM_CS_processed;
     logic [7:0] ROM_out;
     logic _IOROM_CE;
+    assign io_addr = MA_unlatched[11:0];
+    assign io_read = fdc_phi;
 
     always_comb begin
         if (!_IOROM_CE) begin
             // If the ROM is selected, then put its data on the bus
-            FD_in = ROM_out;
+            FD_in = io_override ? (MA[0] ? io_data[7:0] : io_data[15:8]) : ROM_out;
         end else if (!_FDC_RAM_CS_processed) begin
             // If the RAM is selected, then do the same for it
             FD_in = RD_out;
@@ -241,17 +247,22 @@ module IO_board(
     // Luckily it's literally just PHI0 with a slight gate delay, so we can probably get away with just using PHI0
     // That's what we'll try, at least
 
-    // Now let's instantiate the I/O board ROM and hook it to the 6504
-    // We do this twice, once for the A8 ROM once for the 40 ROM, and use the IO_ROM_SEL signal to pick between them
+    // Read both ROMs on the edge that captures MA. Their data then matches
+    // MA throughout a stalled cycle, even if the Lisa temporarily owns RAM.
+    // ROM selection and output enables remain live between PHI2 edges.
     IOROM_2732 #(.ROM_file("IOROM_A8.mem")) IOROM_A8(
-        .A(MA[11:0]),
+        .clk_sys(clk_sys),
+        .read_en(fdc_phi),
+        .A(MA_unlatched[11:0]),
         ._OE(1'b0), // Always enabled
         ._CE(_IOROM_CE | IO_ROM_SEL), // Use A8 ROM when IO_ROM_SEL is low
         .D(ROM_out)
     );
 
     IOROM_2732 #(.ROM_file("IOROM_40.mem")) IOROM_40(
-        .A(MA[11:0]),
+        .clk_sys(clk_sys),
+        .read_en(fdc_phi),
+        .A(MA_unlatched[11:0]),
         ._OE(1'b0), // Always enabled
         ._CE(_IOROM_CE | ~IO_ROM_SEL), // Use 40 ROM when IO_ROM_SEL is high
         .D(ROM_out)
@@ -352,9 +363,9 @@ module IO_board(
         end
     end*/
 
-    // So that all handles determining what gets forwarded to the RAM, but we still need to delay it to account for the setup time of the address and data lines
-    // We do this by simply registering the signal on the rising edge of the system clock
-    // We could probably get away with using the 16MHz clock here, but using the faster sysclk gives us more margin
+    // RA is already valid when processed CS falls. MA was captured at
+    // rising PHI2, and a Lisa grant at falling PHI2 precedes the muxed
+    // and processed strobes. The RAM prefetch uses this setup interval.
     always_ff @(posedge clk_sys) begin
         if (c16m_en) begin
             _FDC_RAM_CS_processed <= _FDC_RAM_CS_muxed;
@@ -377,9 +388,13 @@ module IO_board(
     // (which the testbench CANNOT catch -- it checks the buffer with the same
     // soff math the RTL uses); if it's garbage the bug is PSM_out -> 6504.
     wire [9:0] dbg_fdr_A;
+    logic [9:0] dbg_fdr_echo;
+    always_ff @(posedge clk_sys)
+        dbg_fdr_echo <= dbg_fdr_A;
     wire [3:0] dbg_fdr_Dlo, dbg_fdr_Dhi;
 
     IO_RAM_444C_3 low_FDC_RAM(
+        .clk_sys(clk_sys),
         .A(RA),
         .spoof_88(spoof_88), // Make the RAM always return ROM revision 88 if spoof_88 is set
         ._CS(_FDC_RAM_CS_processed),
@@ -391,6 +406,7 @@ module IO_board(
     );
 
     IO_RAM_444C_3 high_FDC_RAM(
+        .clk_sys(clk_sys),
         .A(RA),
         .spoof_88(spoof_88),
         ._CS(_FDC_RAM_CS_processed),
@@ -401,14 +417,7 @@ module IO_board(
         .dbg_D(dbg_fdr_Dhi)
     );
 
-    // As I said, the RAM is shared with the 68K, so let's make its contents available to the 68K on the systemwide BD bus
-    // If the 68K is reading from the RAM, then put its contents on BD, else set BD to high-z so other stuff can use it
-    // As with some other signals, BD can be driven by multiple modules (I/O, CPU, and expansion cards), so we have to mux it in top.sv
-    // So we have to make BD_out and BD_OE signals here that go to top.sv
-    // We use a tri-state OE internally to make it easier to set the OE everywhere, and then we forward it to the standard logic output
-    // We'll drive BD_out later when we drive it from IO_D as well
-    // Same Quartus 'z-as-1 tri0 hazard as CPU_board's BD_OE (see note there):
-    // replaced the two z-drivers with an explicit OR.
+    // Enable this board's BD output for a 68K read of the FDC RAM or a peripheral.
     assign BD_OE = (~FDC_RAM_addr_select & READ) | (A[12] & ~_INTIO & READ);
 
     // Thanks to a lack of tri-state logic, we have to do some multiplexing on the RAM, which is what RD_in is for
@@ -617,7 +626,7 @@ module IO_board(
     //   dbg_pc_6504 maps straight onto the asm listing (6504 ROM is at $1000+),
     //   so a PC parked at ~$1281 means it is stuck in exactly that spin loop.
     // Sampled at the 6504's own phi, where MA/RW_FDC/FD_in all correspond.
-    wire fdc_phi_dbg = FDC_counter_clock_enables_rising[2] & c16m_en;
+    wire fdc_phi_dbg = fdc_phi;
     wire q7l_rd_dbg  = fdc_phi_dbg && (MA[12:0] == 13'h40E) && RW_FDC;
     wire q6l_rd_dbg  = fdc_phi_dbg && (MA[12:0] == 13'h40C) && RW_FDC;
     // the 6504 writing its 524-byte sector buffer ($01F4..$03FF) -- resolves the
@@ -1073,8 +1082,9 @@ module IO_board(
     logic END_9512;
     logic C2M;
 
-    // I/O board-wide 8-bit data bus
-    tri [7:0] IO_D;
+    // Bypass memory readback for peripheral writes. Read data returns through
+    // BD_out separately, so the peripheral read mux cannot feed itself.
+    wire [7:0] IO_D = (A[12] & ~_INTIO & ~READ) ? BD_write : 8'b0;
     logic [7:0] D_out_9512;
 
     // Now instantiate our dummy 9512 itself
@@ -1093,9 +1103,6 @@ module IO_board(
         ._PAUSE(_PAUSE_9512)
     );
 
-
-    // We put the 9512's output on the I/O board data bus whenever it's selected and being read from
-    assign IO_D = (~_9512_RD & ~_SEL9512) ? D_out_9512 : 8'bz;
 
     // Now we'll move onto the 8530 SCC
     // Originally I was using a real external SCC as no good cores existed
@@ -1117,7 +1124,7 @@ module IO_board(
     // We use another yet-to-be-made signal, _RSIO, for this, and do the same XOR with reset as before to see if we should be reading
     // In addition to the CS check, of course
     logic _RSIO;
-    assign IO_D = (~(~_RESET_SYSTEM ^ _RSIO) & CS_SCC) ? D_out_SCC : 8'bz;
+    wire scc_drive_read = ~(~_RESET_SYSTEM ^ _RSIO) & CS_SCC;
 
     logic _PSI;
     // The _PSI signal goes to the DCDB pin on the SCC, which is an input, and also goes to form part of the system NMI signal
@@ -1153,7 +1160,7 @@ module IO_board(
         .d_c(A[2]), // And data/control select is A[2]
         .data_in(IO_D), // Data bus input/output from IO_D
         .data_out(D_out_SCC),
-        .data_oe(), // We don't need to use the data output enable since we're doing it with tri-state logic on IO_D
+        .data_oe(), // The read mux uses the board's SCC read select.
         .int_n(_RSIR), // The SCC's interrupt line
         .intack_n(1'b1), // We don't use the SCC's interupt acknowledge functionality, so just tie it high (inactive)
         // Now wire up the Serial A port
@@ -1167,7 +1174,11 @@ module IO_board(
         .rtsa_n(RTSA), // RTS output, active low
         .dtra_n(DTRA), // DTR output, active low
         // And the Serial B port
-        .rxcb(clk_sys), // RX clock input, hooks to the 3.68MHz crystal on the I/O board
+        // RX clock input. On the Lisa this pin is the 3.6864MHz crystal; the
+        // SCC's RTXC_XTAL_FULLRATE_B mode models that internally. It used to be
+        // fed clk_sys, which the SCC then sampled with clk_sys itself: no usable
+        // edges, and a hold-time violation.
+        .rxcb(1'b0),
         .txcb(CTSB_TRXCB), // TX clock input, tied together with CTSB
         .rxdb(RXDB), // RX data input
         .txdb(TXDB), // TX data output
@@ -1261,7 +1272,6 @@ module IO_board(
     );
 
     // Only put the VIA's output data on the global I/O board data bus when it's being selected and read from
-    assign IO_D = (CS_PP_VIA & READ) ? D_out_PP_VIA : 8'bz;
 
     // Hook the SD bus to the ProFile bus; the SD input bus should always reflect the ProFile bus
     // So that's PD_in if we're reading from the ProFile, and PD_out if we're writing to it
@@ -1849,19 +1859,10 @@ module IO_board(
         end
     end
     `ifndef SIMULATION
-    altsource_probe #(
-        .sld_auto_instance_index ("YES"), .sld_instance_index (0),
-        .instance_id ("LIO"), .probe_width (64), .source_width (1),
-        .source_initial_value ("0"), .enable_metastability ("NO")
-    // LIO now repurposed for ProFile-enable diagnosis (error-50 keyboard-VIA
-    // debug is solved). Layout: [63:48]=pen_fall_cnt [47:32]=cmdu_edge_cnt
-    // [31:24]=kv_wr_cnt [23:16]=kv_rd_cnt [15:8]=pp_io_nz
-    // [7]=_ProFile_EN [6]=_CMD_ungated [5]=_CMD [4]=_PSTRB [3:0]=0
-    ) u_io_probe ( .source(), .probe({
-        dbg_pen_fall_cnt, dbg_cmdu_edge_cnt,
-        dbg_kv_wr_cnt, dbg_kv_rd_cnt, dbg_pp_io_nz,
-        _ProFile_EN, _CMD_ungated, _CMD, _PSTRB, dbg_cmd_while_en
-    }), .source_clk(clk_sys), .source_ena(1'b1) );
+    // The bring-up ISSP "LIO" (pen_fall_cnt, cmdu_edge_cnt, kv_wr/rd_cnt,
+    // pp_io_nz) is removed for release: its pp_io_nz capture sat on the
+    // CPU-address -> I/O-decode critical path. The dbg_* registers above now
+    // have no load in synthesis and are pruned; Verilator still sees them.
     // LSEQ: GCR read diagnosis. [63]=saw D5 AA 96 (addr mark) [62]=saw D5 AA AD
     //   (data mark) [61]=saw DE AA data epilogue (framing held to field end)
     //   [60]=FDIR_ever [59]=FDIR [47:32]=valid byte count
@@ -1882,7 +1883,7 @@ module IO_board(
         .instance_id ("LFDR"), .probe_width (32), .source_width (10),
         .source_initial_value ("0"), .enable_metastability ("NO")
     ) u_fdr_probe ( .source(dbg_fdr_A), .probe({
-        14'd0, dbg_fdr_A, dbg_fdr_Dhi, dbg_fdr_Dlo
+        14'd0, dbg_fdr_echo, dbg_fdr_Dhi, dbg_fdr_Dlo
     }), .source_clk(clk_sys), .source_ena(1'b1) );
     // L654: the 6504 itself. [63:48]=PC (last ROM fetch; maps onto the asm
     // listing, ROM at $1000+) [47:32]=q7l data-register read count
@@ -2209,14 +2210,10 @@ module IO_board(
       end
     end
 
-    // Only put the VIA's output data on the global I/O board data bus when it's being selected and read from
-    assign IO_D = (CS_KBD_VIA & READ) ? D_out_KBD_VIA : 8'bz;
-
-    // And oh yeah, we also need to expose that I/O data bus to the BD bus when necessary
-    // That happens whenever A12 and _INTIO are both asserted, the direction (BD to IO_D or IO_D to BD) is determined by READ
-    // And do BD_out for the FDC as well
-    // Once again, BD is muxed in the top-level module, so we need an OE too
-    assign IO_D = (A[12] & ~_INTIO & ~READ) ? BD_in[7:0] : 8'bz;
+    wire [7:0] io_read_data = ((~_9512_RD & ~_SEL9512) ? D_out_9512 : 8'b0)
+                            | (scc_drive_read ? D_out_SCC : 8'b0)
+                            | ((CS_PP_VIA & READ) ? D_out_PP_VIA : 8'b0)
+                            | ((CS_KBD_VIA & READ) ? D_out_KBD_VIA : 8'b0);
 
     always_comb begin
         if (~FDC_RAM_addr_select && READ) begin
@@ -2224,7 +2221,7 @@ module IO_board(
             BD_out = {8'b0, FD_in};
         end else if (A[12] & ~_INTIO & READ) begin
             // Otherwise, if the rest of the I/O board is selected and we're reading, feed BD_out from the I/O board data bus
-            BD_out = {8'b0, IO_D};
+            BD_out = {8'b0, io_read_data};
         end else begin
             // Else, just set BD to 0
             BD_out = 16'b0;

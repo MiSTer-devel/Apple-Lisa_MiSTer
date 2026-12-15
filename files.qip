@@ -1,4 +1,18 @@
 set_global_assignment -name QIP_FILE sys/sys.qip
+# Include ROMs in Quartus archives even when discovery misses parameterized
+# $readmemh filenames. DSE restores each seed into a separate directory.
+set_global_assignment -name MISC_FILE rtl/CPU_LOW_H.mem
+set_global_assignment -name MISC_FILE rtl/CPU_HIGH_H.mem
+set_global_assignment -name MISC_FILE rtl/CPU_LOW_3A.mem
+set_global_assignment -name MISC_FILE rtl/CPU_HIGH_3A.mem
+set_global_assignment -name MISC_FILE rtl/VSROM_H.mem
+set_global_assignment -name MISC_FILE rtl/VSROM_3A.mem
+set_global_assignment -name MISC_FILE rtl/IOROM_A8.mem
+set_global_assignment -name MISC_FILE rtl/IOROM_40.mem
+set_global_assignment -name MISC_FILE rtl/P6A.mem
+set_global_assignment -name MISC_FILE rtl/LisaDAC_ROM.mem
+set_global_assignment -name MISC_FILE rtl/microrom.mem
+set_global_assignment -name MISC_FILE rtl/nanorom.mem
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sdram_ctrl.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sdram_lisa.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ps2_kbd.sv
@@ -16,6 +30,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/usb_keyboard_interface.sv
 set_global_assignment -name VERILOG_FILE rtl/6502.v
 set_global_assignment -name VERILOG_FILE rtl/ALU.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/AM9512_FPU.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lisa_page_latch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/CPU_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/IOROM_2732.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/IO_RAM_444C_3.sv
@@ -29,6 +44,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/RAM_matrix.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/SDRAM_Controller_Flat.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/addressable_latch_LS259.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/bootrom_2764.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/cpu_rom_override.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/decoder_2to4.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/decoder_3to8.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/encoder_8to3_LS148.sv
@@ -37,6 +53,13 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/fx68kAlu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem_board_2mb.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/mem_board_512k.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/parity_generator_LS280.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/lisadac.sv
+set_global_assignment -name VHDL_FILE rtl/T80/T80_Pack.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80_ALU.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80_MCode.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80_Reg.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80.vhd
+set_global_assignment -name VHDL_FILE rtl/T80/T80se.vhd
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/stubs.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/usb_mouse_interface.sv

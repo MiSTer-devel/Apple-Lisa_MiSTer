@@ -8,18 +8,18 @@
 // sequence with a built-in tRCD gap (RAS falls at T0, CAS falls at T2). This
 // controller phase-locks a fixed SDRAM access to that:
 //
-//   RAS falls (T0)  -> +1 clk (row settles) -> ACTIVATE (row = addr[19:8])
+//   RAS falls (T0)  -> ACTIVATE (row = addr[20:8])
 //   CAS falls (T2)  -> READ/WRITE (col = addr[7:0]) with auto-precharge
-//   +CAS_LATENCY    -> register read data
-//   RAS rises (idle)-> AUTO_REFRESH when due (start of the gap, no collision)
+//   +CAS_LATENCY+1  -> register read data
+//   Idle slot T2    -> AUTO_REFRESH when due
 //
 // Gating READ/WRITE on _CAS actually being low (not a fixed cycle count) makes
 // the SAME code correct at every DOTCK rate (4x: RAS->CAS gap = tRCD; 1x: 8 clk
 // of slack).
 //
-// Address remap: SDRAM row = high word-address bits {A20-17,row_addr}=addr[19:8]
+// Address remap: SDRAM row = high word-address bits {A21-17,row_addr}=addr[20:8]
 // (valid at RAS time); column = low bits col_addr=addr[7:0] (valid at CAS).
-// 2 MB -> 12-bit row + 8-bit column, bank 0. AUTO_REFRESH refreshes all rows.
+// 4 MB -> 13-bit row + 8-bit column, bank 0. AUTO_REFRESH refreshes all rows.
 //
 // Commands are driven DIRECTLY from the state machine (single register stage,
 // same structure as Sorgelig's proven sdram_ctrl), so read data is captured at
@@ -29,7 +29,7 @@
 
 module sdram_lisa
 (
-	inout  reg [15:0] SDRAM_DQ,
+	inout wire [15:0] SDRAM_DQ,
 	output reg [12:0] SDRAM_A,
 	output            SDRAM_DQML,
 	output            SDRAM_DQMH,
@@ -43,12 +43,13 @@ module sdram_lisa
 
 	input             init,        // FPGA-config-done init pulse
 	input             clk,         // clk_sys (81.5 MHz)
+	input             speed_4x,    // synchronized active divider mode
 	input             dotck_en,    // DOTCK strobe (for gap length in dot-cycles)
 
 	// Lisa memory-cycle interface (from SDRAM_Controller_Flat via top/Lisa.sv)
 	input             ras_n,       // Lisa _RAS: falls at T0 (row valid)
 	input             cas_n,       // Lisa _CAS: falls at T2 (col valid)
-	input      [19:0] addr,        // full word address {A20-17,row_addr,col_addr}
+	input      [20:0] addr,        // full word address {A21-17,row_addr,col_addr}
 	input             we,          // 1 = write cycle (_OE_SRAM = ~R_W)
 	input             wrl,         // write low byte  (LDS)
 	input             wrh,         // write high byte (UDS)
@@ -61,6 +62,8 @@ module sdram_lisa
 	output reg [15:0] access_cnt
 );
 
+reg [15:0] dq_out;
+assign SDRAM_DQ = dq_out;
 assign SDRAM_nCS  = 0;
 assign SDRAM_CKE  = 1;
 assign {SDRAM_DQMH, SDRAM_DQML} = SDRAM_A[12:11];
@@ -78,7 +81,7 @@ localparam CMD_PRECHARGE    = 3'b010;
 localparam CMD_AUTO_REFRESH = 3'b001;
 localparam CMD_LOAD_MODE    = 3'b000;
 
-wire [11:0] row_bits = addr[19:8];   // valid at RAS time
+wire [12:0] row_bits = addr[20:8];   // valid at RAS time
 wire  [7:0] col_bits = addr[7:0];    // valid at CAS time
 
 // ---- Init / mode FSM (from Sorgelig) ----------------------------------------
@@ -111,35 +114,25 @@ reg [3:0] rd_cnt = 0;   // clk since READ issued
 reg ras_d = 1, cas_d = 1;
 wire ras_fall = ras_d & ~ras_n;
 wire ras_rise = ~ras_d & ras_n;
-// CAS low for >=2 clk: SDRAM_Controller_Flat latches col_addr ON the _CAS-fall
-// edge (registered, valid the NEXT clk), so only then is the column stable.
-wire cas_low  = ~cas_n & ~cas_d;
+// At 4x, use the forwarded address on the first RAS/CAS sample for
+// reads. ACT at T1 and READ at T3 return data at T6, before the T7
+// load. Writes and slower reads still wait for the latched column.
+wire cas_ready = !cas_n && (!cas_d || (speed_4x && !we));
 
 reg [9:0] rfs_cnt = 0;
 reg [7:0] rfs_pending = 0;   // refreshes owed; burst-drained during idle gaps so
                              // sustained load (active video + busy CPU) can't
                              // starve refresh -> RAM decay -> screen interference
 reg       ref_fire;          // a refresh is being issued this cycle
-// Gap length in DOTCK cycles that RAS has been high. A brief inter-access gap
-// is exactly 3 dotck (RAS high T5..T7); a genuine idle gap (blanking / idle
-// slot) is >=11 dotck. Only refresh when rashi>=4 -> guaranteed a long idle
-// with the next access >=~8 dotck away, so tRFC finishes before it. Counting in
-// DOTCK (not clk) makes this correct at every speed (no single clk threshold
-// separates 1x's 12-clk brief gap from 4x's 11-clk idle gap).
+// RAS rises at T5. Three high dots (T6,T7,T0) are normal between
+// accesses. A fourth high dot (T1) confirms the new slot is idle.
 reg [3:0] rashi = 0;
 
-// ---- Slot-phase tracker (ref_mode=1) ---------------------------------------
-// The Lisa memory cycle is a fixed 8-DOTCK slot; RAS falls at the slot boundary
-// (T0, phase 0). sphase counts DOTCK within the slot and is RESYNCED to 0 on
-// every ras_fall, so during a long idle stretch (blanking / idle slots) it still
-// predicts the boundaries where the NEXT access could begin. boundary_idle
-// pulses when a full slot elapses with RAS high (an idle slot boundary): at that
-// instant the next possible ras_fall is a full 8 DOTCK away -> a refresh issued
-// now has guaranteed headroom for tRFC at 1x/2x/3x. ref_req latches that intent
-// until a refresh is issued (or an access preempts it).
+// Issue only at T2 of an idle eight-dot slot. Even at 4x this leaves
+// six dots before the next T0. A refresh becoming due later must wait
+// for another idle slot or the next video read can miss its T7 load.
 reg [2:0] sphase = 0;
-reg       boundary_idle = 0;
-reg       ref_req = 0;
+wire refresh_window = dotck_en && sphase == 3'd1 && rashi >= 4'd4;
 
 // Access latch: a ras_fall that arrives while the FSM is busy (mid-refresh, from
 // a cadence disruption like an interrupt) is REMEMBERED here instead of being
@@ -157,22 +150,10 @@ always @(posedge clk) begin
 	if (!ras_n)          rashi <= 4'd0;                        // access -> reset
 	else if (dotck_en)   rashi <= (rashi < 4'd15) ? rashi + 1'd1 : 4'd15;
 
-	// slot phase: resync on ras_fall (= boundary), else advance per DOTCK. A full
-	// wrap (7->0) with RAS still high marks an idle slot boundary.
-	boundary_idle <= 1'b0;
-	if (ras_fall) begin
-		sphase <= 3'd0;
-	end else if (dotck_en) begin
-		if (sphase == 3'd7) begin
-			sphase <= 3'd0;
-			if (ras_n) boundary_idle <= 1'b1;             // idle slot completed
-		end else sphase <= sphase + 1'd1;
-	end
-
-	// arm the refresh request at a safe boundary; an access always preempts it.
-	// (the S_IDLE issue below clears it when a refresh actually fires.)
-	if (ras_fall)             ref_req <= 1'b0;
-	else if (boundary_idle)   ref_req <= 1'b1;
+	// RAS falls just after T0. With consecutive enables at 3x/4x the
+	// edge detector can already be sampling T1, so count that dot too.
+	if (ras_fall)      sphase <= dotck_en ? 3'd1 : 3'd0;
+	else if (dotck_en) sphase <= sphase + 3'd1;
 
 	// access latch: remember any ras_fall; cleared when we begin serving it
 	// (S_ACT_ISSUE, below) or if the Lisa ends the cycle first (ras_rise).
@@ -183,7 +164,7 @@ always @(posedge clk) begin
 	{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_NOP;
 	SDRAM_A  <= 13'd0;
 	SDRAM_BA <= 2'b00;
-	SDRAM_DQ <= 16'bz;
+	dq_out <= 16'bz;
 
 	if (!normal) begin
 		st <= S_IDLE; tcnt <= 0; rfs_pending <= 0; rfs_cnt <= 0;
@@ -203,17 +184,17 @@ always @(posedge clk) begin
 				// Serve a fresh OR a latched (recovered-from-refresh) access. Only
 				// serve a still-live cycle (ras_n low); a pend whose cycle already
 				// ended is dropped by the ras_rise clear above.
-				// Refresh only at a phase-locked idle-slot boundary (ref_req),
-				// double-guarded by rashi>=4 (kills a 1-clk ras/dotck skew that
-				// could false-trigger on an active slot).
 				if (ras_fall || (acc_pend && !ras_n)) begin
 					acc_pend <= 1'b0;              // consume; begin serving
-					st <= S_ACT_ISSUE;             // wait 1 clk for row to settle
-				end else if (rfs_pending != 0 && ref_req && rashi >= 4'd4) begin
+					if (ras_fall && speed_4x && !we) begin
+						{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
+						SDRAM_A <= row_bits;
+						st <= S_ACT;
+					end else st <= S_ACT_ISSUE;
+				end else if (rfs_pending != 0 && refresh_window) begin
 					{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_AUTO_REFRESH;
 					ref_fire = 1'b1;
 					refresh_cnt <= refresh_cnt + 1'd1;
-					ref_req <= 1'b0;               // consume; re-arm at next boundary
 					st <= S_REF;
 					tcnt <= 0;
 				end
@@ -222,20 +203,20 @@ always @(posedge clk) begin
 			S_ACT_ISSUE: begin
 				{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_ACTIVE;
 				SDRAM_BA <= 2'b00;
-				SDRAM_A  <= {1'b0, row_bits};        // 13-bit row
+				SDRAM_A  <= row_bits;        // 13-bit row
 				tcnt     <= 0;
 				st       <= S_ACT;
 			end
 
 			S_ACT: begin
 				tcnt <= tcnt + 1'd1;
-				if (cas_low && tcnt >= RASCAS_DELAY-1'd1 && (!we || wrl || wrh)) begin
+				if (cas_ready && tcnt >= RASCAS_DELAY-1'd1 && (!we || wrl || wrh)) begin
 					SDRAM_BA <= 2'b00;
 					// A[12:11]=DQM, A[10:9]=2'b10 (A10=auto-precharge), A[8:0]=col
 					SDRAM_A  <= { (we ? ~{wrh,wrl} : 2'b00), 2'b10, 1'b0, col_bits };
 					if (we) begin
 						{SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} <= CMD_WRITE;
-						SDRAM_DQ   <= din;
+						dq_out   <= din;
 						access_cnt <= access_cnt + 1'd1;
 						st <= S_IDLE;
 					end else begin

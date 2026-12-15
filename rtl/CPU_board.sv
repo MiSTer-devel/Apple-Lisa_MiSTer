@@ -45,6 +45,7 @@ module CPU_board(
     output logic _BG, // check if open-collector, not sure
     input logic [15:0] BD_in, // bidirectional tri-state bus
     output logic [15:0] BD_out,
+    output wire [7:0] BD_write,
     output logic BD_OE,
     output wire [12:1] A_OUT, // tri-state address bus (tri-stated by BGACK)
     output logic _VMA,
@@ -78,6 +79,7 @@ module CPU_board(
     output logic _CAS,
     output logic _RAS,
     (* MARK_DEBUG = "TRUE" *) output logic A20, // tri-state b/c of BGACK
+    output wire A21, // MacPhail XL expansion bank request
     output logic _HSYNC,
     input logic _HDER_in,
     output logic _HDER_out,
@@ -97,6 +99,12 @@ module CPU_board(
     output logic E_pos_phase, // A pulse that goes high for two cycle just after the rising edge of E
     output logic E_neg_phase,  // A pulse that goes high for two cycles just after the falling edge of E
     input logic CPU_ROM_SEL, // Selects whether the CPU board uses revision H or 3A boot ROMs (and VSROMs)
+    output wire [12:0] rom_addr,
+    input wire rom_override,
+    input wire [15:0] rom_data,
+`ifdef LISA_TV525
+    output wire tv_de, tv_line, tv_frame,
+`endif
     output logic VA_overflow, // Goes high during vertical blanking interval (for longer than _VSYNC)
     output logic _clr_vid_clk, // Goes low during horizontal active video (for shorter than _HSYNC)
     input logic [1:0] SPEED_SEL, // The speed selection switches
@@ -133,32 +141,12 @@ module CPU_board(
         end
     end*/
 
-    tri [15:0] BD;
-    // For our data bus mux in top.sv, we pass BD through to the output all the time
-    assign BD_out = BD;
-    // And only feed the muxed BD value through to our internal BD_in when the CPU board isn't driving BD
-    assign BD = (BD_OE) ? 16'bz : BD_in;
-
     logic _DBON;
-    // And now we can do the transceiver logic
-    // First, we pass BD through to MD if we're doing a write and _MDEN is asserted, else high-z
-    assign MD_OUT = (~READ & ~_MDEN) ? BD : 16'b0;
-    //assign MD = (~READ & ~_MDEN) ? BD : 16'bz;
-    // We can also go the other way, passing MD through to BD, if we're doing a read and _MDEN is asserted, else high-z
-    // We need an output enable signal too, for the external BD mux in top.sv
-    // That's because the BD signal is driven by multiple sources (CPU, I/O, etc.) and the synthesizer won't let us do our normal tri-state trick
-    assign BD = (READ & ~_MDEN) ? MD_IN : 16'bz;
-    // BD_OE was a tri0 net with four `cond ? 1'b1 : 1'bz` drivers. Quartus
-    // resolves internal 'z as '1' (unlike Vivado), which made the net a
-    // CONSTANT 1 — so top's BD mux always selected the CPU board and the CPU
-    // could never read the I/O board (boot ROM error 50, COPS VIA). Replaced
-    // with an explicit OR of the four original drive conditions (the _RMEA /
-    // _RBES terms live further down; assign is at the end of the module).
-    //assign BD = (READ & ~_MDEN) ? MD : 16'bz;
-    // BD can also be set to UD if we're doing a write and _DBON is asserted, else high-z
-    assign BD = (~READ & ~_DBON) ? UD_CPU_out : 16'bz;
-    // And finally, UD can take on the value of BD if we're doing a read and _DBON is asserted, else high-z
-    assign UD_CPU_in = (READ & ~_DBON) ? BD : 16'bz;
+    // BD_in is the resolved system bus from top. Only local drivers feed
+    // BD_out so the system bus mux cannot feed its own output back.
+    wire bd_drive_memory = READ & ~_MDEN;
+    wire bd_drive_cpu = ~READ & ~_DBON;
+    assign UD_CPU_in = (READ & ~_DBON) ? BD_in : 16'bz;
 
     // The interrupt priority level that gets fed to the CPU
     logic [2:0] _IPL;
@@ -317,6 +305,9 @@ module CPU_board(
 
     // Time to do the boot ROMs; this is the OE signal for them
     logic _ROM;
+    assign rom_addr = UA[13:1];
+    assign UD_CPU_in = (!_ROM && rom_override) ? rom_data : 16'bz;
+    wire stock_off = _ROM | rom_override;
 
     // And now we instantiate them; note that we can load ROM files that will be "burnt" into the ROMs during synthesis
     // One ROM connects to the low byte of the UD bus and the other connects to the high byte
@@ -324,28 +315,28 @@ module CPU_board(
     // And we use the CPU_ROM_SEL signal to pick between them
     bootrom_2764 #(.ROM_file("CPU_LOW_H.mem")) low_ROM_H(
         .A(UA[13:1]),
-        ._OE(_ROM | CPU_ROM_SEL), // Use the H ROMs when CPU_ROM_SEL is low
+        ._OE(stock_off | CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[7:0])
     );
 
     bootrom_2764 #(.ROM_file("CPU_HIGH_H.mem")) high_ROM_H(
         .A(UA[13:1]),
-        ._OE(_ROM | CPU_ROM_SEL), // Use the H ROMs when CPU_ROM_SEL is low
+        ._OE(stock_off | CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[15:8])
     );
 
     bootrom_2764 #(.ROM_file("CPU_LOW_3A.mem")) low_ROM_3A(
         .A(UA[13:1]),
-        ._OE(_ROM | ~CPU_ROM_SEL), // Use the 3A ROMs when CPU_ROM_SEL is high
+        ._OE(stock_off | ~CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[7:0])
     );
 
     bootrom_2764 #(.ROM_file("CPU_HIGH_3A.mem")) high_ROM_3A(
         .A(UA[13:1]),
-        ._OE(_ROM | ~CPU_ROM_SEL), // Use the 3A ROMs when CPU_ROM_SEL is high
+        ._OE(stock_off | ~CPU_ROM_SEL),
         ._CE(1'b0),
         .D(UD_CPU_in[15:8])
     );
@@ -370,10 +361,6 @@ module CPU_board(
         mea_latch_we_prev <= mea_latch_we;
         end
     end
-    // Put the latched data on the bus if the CPU wants to read the latch, otherwise tri-state it
-    assign BD = _RMEA ? 16'bz : mea_latch;
-
-
     // There's another address-related latch to do though
     // It's the DMA latch, which holds the top 8 bits (13-20) of the desired address when a peripheral is doing a DMA transfer
     // It's basically exactly the same as the MEA latch above, just with different signal names and widths
@@ -386,7 +373,7 @@ module CPU_board(
     always_ff @(posedge clk_sys) begin
         if (dotck_en) begin
         if (_LDMA && !_LDMA_prev) begin
-            dma_latch <= BD[12:5];
+            dma_latch <= BD_in[12:5];
         end
         _LDMA_prev <= _LDMA;
         end
@@ -491,7 +478,7 @@ module CPU_board(
         end
     end
     // Now put all the values onto the data bus if requested
-    // They should be output if selected by _RBES (read bus error status) and be high-z otherwise
+    // They should be output if selected by _RBES (read bus error status)
     // A small tweak here from the original Lisa: the high byte of the register on the original board wasn't connected to anything
     // But here, I've made it a "LisaFPGA identity register" so software that's curious about whether it's running on a real Lisa or an FPGA can check
     // The high 3 bits of the high byte are 110 to identify it as an FPGA
@@ -499,7 +486,7 @@ module CPU_board(
     // The next bit is 1 if the board is a LisaFPGA Desktop board, and 0 if it's a LisaFPGA Motherboard Replacement
     // The low 2 bits are the current state of the speed selection switches, so software can know how fast it's running
     logic _RBES;
-    assign BD = _RBES ? 16'bz : {LisaFPGA_ID, 1'b0, 1'b0, LisaFPGA_Desktop, SPEED_SEL, 1'b0, INVID, _CSYNC, VID, _BUST_latched, _VTIR, _HDER_latched, _SFER_latched};
+    wire [15:0] bus_error_status = {LisaFPGA_ID, 1'b0, 1'b0, LisaFPGA_Desktop, SPEED_SEL, 1'b0, INVID, _CSYNC, VID, _BUST_latched, _VTIR, _HDER_latched, _SFER_latched};
     // There are two more signals that are generated as by-products of the latch
     // One is _HPIR (high-priority interrupt), which fires if we get an NMI or either a hard or soft memory error
     // As with _IOIR_internal a few lines ago, we need to synchronize both _NMI and HDER/SFER to DOTCK before we combine them to form HPIR
@@ -625,9 +612,18 @@ module CPU_board(
     // Note that the RAM outputs never go high-z; instead they go to 1's when not selected
     // This simulates the pull-up resistors on the original board
     // For some reason, setting MMU_RAM_out to tri1 doesn't work, so we have to do it that way instead
+    // The CPU loads UA_CPU on the same edge the RAM reads its next row.
+    // Keep the segment pins in the same order for both reads and writes.
+    wire [23:17] next_segment;
+    wire [6:0] mmu_row = {next_segment[19:17], next_segment[21],
+                          next_segment[22], next_segment[23], next_segment[20]};
+    wire [9:0] mmu_index = {UA_CPU[19:17], UA_CPU[21], UA_CPU[22], UA_CPU[23],
+                            MS2, UA_CPU[20], B_L, MS1};
     MMU_RAM_2148 low_MMU_RAM(
         .clk(clk_sys),
-        .A_MMU({UA[19:17], UA[21], UA[22], UA[23], MS2, UA[20], B_L, MS1}),
+        .next_row(mmu_row),
+        .A_MMU(mmu_index),
+        .reset_segment(!_RESET),
         ._CS(1'b0),
         ._WE(_MMU_reg_WE),
         .D_in(TD[3:0]),
@@ -635,7 +631,9 @@ module CPU_board(
     );
     MMU_RAM_2148 mid_MMU_RAM(
         .clk(clk_sys),
-        .A_MMU({UA[19:17], UA[21], UA[22], UA[23], MS2, UA[20], B_L, MS1}),
+        .next_row(mmu_row),
+        .A_MMU(mmu_index),
+        .reset_segment(!_RESET),
         ._CS(1'b0),
         ._WE(_MMU_reg_WE),
         .D_in(TD[7:4]),
@@ -643,7 +641,9 @@ module CPU_board(
     );
     MMU_RAM_2148 high_MMU_RAM(
         .clk(clk_sys),
-        .A_MMU({UA[19:17], UA[21], UA[22], UA[23], MS2, UA[20], B_L, MS1}),
+        .next_row(mmu_row),
+        .A_MMU(mmu_index),
+        .reset_segment(!_RESET),
         ._CS(_MMU_highreg_CS),
         ._WE(_MMU_reg_WE),
         .D_in(TD[11:8]),
@@ -672,9 +672,18 @@ module CPU_board(
     logic stk_flag;
     // Assert the flag if this is a stack segment and we're in the SLR; _STK means something completely unrelated if we're in the SOR
     assign stk_flag = !_STK & !B_L;
-    // Take the low 8 bits of the SOR output and sum with UA9-16, plus the stk_flag if set, forming unlatched phys addr A9-A16
-    // If we're instead set to the SLR, then the output is meaningless and we only care about carry, which gets put in ACCK
-    assign {ACCK, MMU_adder_out[7:0]} = TD[7:0] + UA[16:9] + stk_flag;
+    // Compute the limit carry in two parallel four-bit groups. A group
+    // generates a carry if its sum exceeds 15, and propagates one if its
+    // sum equals 15. CAS and IOCY can use ACCK without waiting for the sum.
+    wire [7:0] page_offset = UA[16:9];
+    wire [7:0] page_propagate = TD[7:0] ^ page_offset;
+    wire page_carry_low = (TD[3:0] > ~page_offset[3:0])
+                        | ((&page_propagate[3:0]) & stk_flag);
+    assign ACCK = (TD[7:4] > ~page_offset[7:4])
+                | ((&page_propagate[7:4]) & page_carry_low);
+
+    // The SOR sum forms the unlatched physical address A9-A16.
+    assign MMU_adder_out[7:0] = TD[7:0] + page_offset + stk_flag;
     // Now take the high 4 bits of the SOR output and add the carry bit, forming unlatched phys addr A17-A20
     // If we're in the SLR where the high 4 bits are control flags, then this entire operation is completely meaningless
     assign MMU_adder_out[11:8] = TD[11:8] + ACCK;
@@ -713,33 +722,17 @@ module CPU_board(
     // And same for the I/O address
     assign IOA = _BGACK ? IOA_int : 4'bz;
 
-    // A couple more memory-related things: first, the video address latch
-    // This latch holds A15-A20 (the video page address), and is constantly output to the RAM during vid cycles
-    // The vid logic just iterates thru all the lower addr bits and these stay constant
-    // Changing the addr in this latch lets you move the 32K screen page anywhere in memory
-    // It also has an LED hooked to it that blinks during ROM diagnostics
-    // _VAL is the latch signal for the vid addr latch
-    logic _VAL, _VAL_prev;
-    logic [7:0] VAL_output;
-    always_ff @(posedge clk_sys, negedge _RESET) begin
-        if (!_RESET) begin
-            // Clear it if we're in reset, just to make sure that it's in a known state instead of XXXXX
-            VAL_output <= 8'b0;
-        end else if (dotck_en) begin
-            if (!_VAL && _VAL_prev) begin
-                // Put the video address in the top part of the output, then a 0, and then the LED value
-                VAL_output <= {UD_CPU_out[5:0], 1'b0, UD_CPU_out[7]};
-            end
-            _VAL_prev <= _VAL;
-        end
-    end
+    // Video page selection and the XL bank line are independent of the MMU.
+    logic _VAL;
+    wire [20:15] video_page;
+    lisa_page_latch page_latch(
+        .clk(clk_sys), .dotck_en(dotck_en), .reset_n(_RESET),
+        .val_n(_VAL), .data(UD_CPU_out[7:0]), .video_cycle(_CMUX),
+        .cpu_owner(_BGACK), .cpu_high(UA[22:21]),
+        .page(video_page), .led(VAL_LED), .bank(A21)
+    );
+    assign A[20:15] = _CMUX ? video_page : 6'bz;
 
-    // Put the latched video address on the addr bus if CMUX is deasserted (meaning we're in a video cycle), else high-z
-    assign A[20:15] = ~_CMUX ? 6'bz : VAL_output[7:2];
-    // Same for the LED; only drive it if we're in a vid cycle
-    assign VAL_LED = ~_CMUX ? 1'bz : VAL_output[0];
-
-    // Final memory thing: the RAM address mux
     // RAM can be addressed by either the regular (MMU-generated) address bus or the video address bus, it's picked by a mux
     // And not only that, but we have 8 RAM address (RA) lines but 16 addr lines to fit on them
     // So we have to mux that too, meaning we need a 4-to-1 mux for each RA line
@@ -1078,49 +1071,19 @@ module CPU_board(
     // What about special I/O ops though? Well, the flop output gets ORed with SPIO, so that if we're doing a special I/O op, we also ack it
     logic _CDACK;
     logic CDACK_flop;
-    /*always_ff @(negedge _CAS, posedge _AS, negedge _DTACK) begin
-        // If AS is deasserted, clear the flop (async clear)
-        if (_AS) begin
-            CDACK_flop <= 1'b0;
-        end else begin
-            // Otherwise, if VIDEO is low (we're in a CPU cycle) or _DTACK is low, set the flop
-            if (!VIDEO | !_DTACK) begin
-                CDACK_flop <= 1'b1;
-            end
-        end
-    end*/
+    // CAS and DTACK are bus strobes, not clocks. Forward each falling edge
+    // immediately so the CPU sees the acknowledgement on the original cycle.
+    // Remember it until AS releases, even if the strobe has already ended.
+    logic cas_prev, dtack_prev;
+    logic cas_ack, dtack_ack;
+    wire CDACK_core = !_AS && (cas_ack || (cas_prev && !_CAS && !VIDEO));
+    wire DTACK_latch = !_AS && (dtack_ack || (dtack_prev && !_DTACK_in));
 
-    /*always_ff @(posedge DOTCK) begin
-        if (_AS) begin
-            CDACK_flop <= 1'b0;
-        end else if ((!_CAS && !VIDEO) || !_DTACK) begin
-            CDACK_flop <= 1'b1;
-        end
-    end*/
-
-    // It's not quite that simple though; we have to split this logic into two parts since it requires both async and sync set/clear
-    // Xilinx FPGAs don't support flops with both async preset and clear, so we have to handle them separately and or the results together
-    logic CDACK_core;
-    logic DTACK_latch;
-
-    // Flop with async clear (_AS) and clock (_CAS)
-    always_ff @(negedge _CAS, posedge _AS) begin
-        if (_AS) begin
-            CDACK_core <= 1'b0;
-        end else begin
-            if (!VIDEO) begin
-                CDACK_core <= 1'b1;
-            end
-        end
-    end
-
-    // Separate async latch for _DTACK
-    always_ff @(negedge _DTACK_in, posedge _AS) begin
-        if (_AS) begin
-            DTACK_latch <= 1'b0;
-        end else begin
-            DTACK_latch <= 1'b1;
-        end
+    always_ff @(posedge clk_sys) begin
+        cas_prev <= _CAS;
+        dtack_prev <= _DTACK_in;
+        cas_ack <= CDACK_core;
+        dtack_ack <= DTACK_latch;
     end
 
     // OR them together to form the final flop output
@@ -1177,9 +1140,16 @@ module CPU_board(
     // And the other READ case should be pretty obvious
     assign MREAD = ~CPUC1 | READ;
 
-    // Explicit OR of the four original BD_OE drive conditions (see the note at
-    // the old tri0 BD_OE_int declaration near the top of the module).
-    assign BD_OE = (READ & ~_MDEN) | (~READ & ~_DBON) | ~_RMEA | ~_RBES;
+    wire [15:0] bd_local_write = (bd_drive_cpu ? UD_CPU_out : 16'b0)
+                               | (!_RMEA ? mea_latch : 16'b0)
+                               | (!_RBES ? bus_error_status : 16'b0);
+    // Only the CPU board drives BD on writes. Feed those same sources to
+    // memory directly so readback never traverses the SDRAM write path.
+    assign BD_write = bd_local_write[7:0];
+    assign MD_OUT = (~READ & ~_MDEN) ? bd_local_write : 16'b0;
+    assign BD_OE = bd_drive_memory | bd_drive_cpu | ~_RMEA | ~_RBES;
+    assign BD_out = (bd_drive_memory ? MD_IN : 16'b0)
+                  | bd_local_write;
 
     // And now for the last thing on our list: the video circuitry
     // First, we need to make a counter that counts through all the addresses of the video state machine ROM
@@ -1386,6 +1356,34 @@ module CPU_board(
     // And then finally, we produce VID by XORing this video signal with INVID, allowing us to invert the video by setting INVID
     assign VID = vid_shift_out_ff ^ INVID;
 
+`ifdef LISA_TV525
+    // Qualify the actual shifter loads. The ROMs fetch spare words after
+    // the picture (45*364 or 38*431 words) before VA overflows.
+    wire picture_load = !vid_addr_clk && vid_addr_counter <
+                        (CPU_ROM_SEL ? 16'd16378 : 16'd16380);
+    reg [2:0] load_pipe = 0, first_pipe = 0;
+    reg [3:0] remaining = 0;
+    reg previous_de = 0;
+    assign tv_de = load_pipe[2] || remaining != 0;
+    assign tv_line = tv_de && !previous_de;
+    assign tv_frame = first_pipe[2];
+    always_ff @(posedge clk_sys) begin
+        if (!_RESET) begin
+            load_pipe <= 0;
+            first_pipe <= 0;
+            remaining <= 0;
+            previous_de <= 0;
+        end else if (dotck_en) begin
+            // Load -> vid_shift_out -> vid_shift_out_ff (VID).
+            load_pipe <= {load_pipe[1:0], picture_load};
+            first_pipe <= {first_pipe[1:0], picture_load && vid_addr_counter == 0};
+            previous_de <= tv_de;
+            if (load_pipe[2]) remaining <= 4'd15;
+            else if (remaining != 0) remaining <= remaining - 1'b1;
+        end
+    end
+`endif
+
     // Oh yeah, we also need to forward a few internal signals to the outside world
     assign VA10B = _BGACK ? VA[10] : 1'bz;
     assign VA9B = _BGACK ? VA[9] : 1'bz;
@@ -1442,7 +1440,8 @@ module CPU_board(
         .IPL2n(_IPL[2]), // in
         .iEdb(UD_CPU_in), // in
         .oEdb(UD_CPU_out),
-        .eab(UA_CPU)
+        .eab(UA_CPU),
+        .next_segment(next_segment)
     );
 
     // DEBUG (bring-up ISSP "LCPU", remove for release): capture the last
@@ -1498,7 +1497,7 @@ module CPU_board(
             end
             // Early-termination detectors: during a VPA cycle nothing on the
             // CPU board should ack the cycle — VMA/E is the only legal
-            // terminator. If CDACK_core or the async DTACK_latch ever asserts
+            // terminator. If CDACK_core or DTACK_latch ever asserts
             // mid-VPA-cycle, a rogue ack (e.g. a decode glitch from the
             // _CMUX-muxed address bits) is ending 6800 cycles early.
             if (!_VPA_in && !_AS) begin

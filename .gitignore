@@ -64,6 +64,7 @@ references/
 *.img
 *.zip
 !sys/**/*.zip
+!/media/ProFile/ProFile-blanks.zip
 
 # Local simulator/build artifacts
 *.o
@@ -96,3 +97,10 @@ work-obj*.cf
 /verilator/sim.vcxproj.filters
 /verilator/sim.vcxproj.user
 /verilator/verilate.sh
+/dse
+dse*.log
+dse*.qsf
+dse*.qpf
+*.dse
+/local
+HANDOFF.md

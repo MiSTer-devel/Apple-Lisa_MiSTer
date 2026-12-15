@@ -15,6 +15,26 @@ module pll (
     output wire  locked    // PLL locked signal
 );
 
+    // Hierarchy emu|pll|pll_inst|altera_pll_i matches the clock-group
+    // names in the upstream sys/sys_top.sdc.
+    pll_core pll_inst (
+        .refclk(refclk),
+        .rst(rst),
+        .outclk_0(outclk_0),
+        .outclk_1(outclk_1),
+        .locked(locked)
+    );
+
+endmodule
+
+module pll_core (
+    input  wire  refclk,
+    input  wire  rst,
+    output wire  outclk_0,
+    output wire  outclk_1,
+    output wire  locked
+);
+
     altera_pll #(
         .fractional_vco_multiplier("true"),
         .reference_clock_frequency("50.0 MHz"),

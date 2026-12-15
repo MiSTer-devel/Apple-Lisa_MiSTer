@@ -21,13 +21,14 @@
 
 
 module IO_RAM_444C_3(
+    input logic clk_sys,
     input logic [9:0] A,
     input logic spoof_88,
     input logic _CS,
     input logic R_W,
     input logic [3:0] D_in,
     output wire [3:0] D_out,
-    // DEBUG (ISSP "LFDR", remove for release): async read port so the shared
+    // DEBUG (ISSP "LFDR", remove for release): synchronous read port so the shared
     // 6504<->68000 FDC RAM can be dumped over JTAG. Read-only; cannot disturb
     // the real ports.
     input  logic [9:0] dbg_A,
@@ -41,28 +42,39 @@ module IO_RAM_444C_3(
         logic [3:0] RAM_array [0:1023];
     `endif
 
-    // DEBUG (ISSP "LFDR", remove for release): JTAG dump read port.
-    assign dbg_D = RAM_array[dbg_A];
+    // The board settles A before asserting processed CS. Read ahead on
+    // that same edge, then hold the first result through the rest of CS.
+    // Sample direction and write data *after* the counter advances.
+    logic cs_prev;
+    logic [3:0] prefetched, D_out_int;
+    wire select_start = cs_prev && !_CS;
+    wire write_now = select_start && !R_W;
+    wire [3:0] read_data = (A == 10'h018 && spoof_88) ? 4'h8 : prefetched;
 
-    logic [3:0] D_out_int;
-    assign D_out = (!_CS && R_W) ? D_out_int : 4'bz;
+    assign D_out = (!_CS && R_W) ? (select_start ? read_data : D_out_int) : 4'bz;
 
-    always_ff @(negedge _CS) begin
-        // If the chip is selected and it's a read, then forward the data on to the output
-        if (R_W) begin
-            // If we're trying to access address 0x018 (FCC030), and spoof88 is set, then return 0x8 instead of the actual contents
-            // This way, we can trick the Lisa into thinking this is a 2/10 by returning ROM revision 88 instead of A8 if the user wants
-            if (A == 10'h018 && spoof_88) begin
-                D_out_int <= 4'h8;
-            end else begin
-                // Otherwise, just return the actual contents of the RAM at the specified address
-                D_out_int <= RAM_array[A];
-            end
-        // If the chip is selected and it's a write, then grab the 4 bits off the bus and write them to RAM
-        end else begin
+    // Match the registered LFDR address echo. Bypass both the current
+    // write and a simultaneous port collision, independent of RAM mode.
+    logic [9:0] dbg_address;
+    logic [3:0] dbg_read, dbg_write;
+    logic dbg_collision;
+    assign dbg_D = (write_now && dbg_address == A) ? D_in :
+                   dbg_collision ? dbg_write : dbg_read;
+
+    always_ff @(posedge clk_sys) begin
+        prefetched <= RAM_array[A];
+        dbg_read <= RAM_array[dbg_A];
+        if (write_now)
             RAM_array[A] <= D_in;
-            D_out_int <= 4'h0; // Just to get everything off the bus and be safe
-        end
+        dbg_address <= dbg_A;
+        dbg_collision <= write_now && dbg_A == A;
+        dbg_write <= D_in;
+    end
+
+    always_ff @(posedge clk_sys) begin
+        cs_prev <= _CS;
+        if (select_start)
+            D_out_int <= R_W ? read_data : 4'h0;
     end
 
 endmodule

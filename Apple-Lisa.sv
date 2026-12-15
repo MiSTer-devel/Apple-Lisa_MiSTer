@@ -3,110 +3,29 @@
 
 `timescale 1 ps / 1 ps
 
-module emu (
-    // Master Clock and Reset
-    input  wire        CLK_50M,
-    input  wire  [1:0] RESET,
-
-    // HPS Bus Interface (OSD, SD card, etc.)
-    inout  wire [48:0] HPS_BUS,
-
-    // Video Output (VGA / Analog)
-    output wire        CLK_VIDEO,
-    output wire        CE_PIXEL,
-    output wire  [7:0] VGA_R,
-    output wire  [7:0] VGA_G,
-    output wire  [7:0] VGA_B,
-    output wire        VGA_HS,
-    output wire        VGA_VS,
-    output wire        VGA_DE,
-    output wire  [7:0] VGA_F1,
-    output wire  [5:0] VGA_SL,
-    output wire        VGA_SCALER,
-    output wire        VGA_DISABLE,
-
-    // Video Aspect Ratio / Scale controls
-    output wire [12:0] VIDEO_ARX,
-    output wire [12:0] VIDEO_ARY,
-    output wire        HDMI_FREEZE,
-    output wire        HDMI_BLACKOUT,
-    output wire        HDMI_BOB_DEINT,
-
-    // Audio Output
-    input  wire        CLK_AUDIO,
-    output wire [15:0] AUDIO_L,
-    output wire [15:0] AUDIO_R,
-    output wire        AUDIO_S,
-    output wire        AUDIO_MIX,
-
-    // SD Card / SPI Interface
-    output wire        SD_SCK,
-    output wire        SD_MOSI,
-    input  wire        SD_MISO,
-    output wire        SD_CS,
-    input  wire        SD_CD,
-
-    // SDRAM Interface (16-bit)
-    output wire        SDRAM_CLK,
-    output wire        SDRAM_CKE,
-    output wire [12:0] SDRAM_A,
-    output wire  [1:0] SDRAM_BA,
-    inout  wire [15:0] SDRAM_DQ,
-    output wire        SDRAM_DQML,
-    output wire        SDRAM_DQMH,
-    output wire        SDRAM_nCS,
-    output wire        SDRAM_nCAS,
-    output wire        SDRAM_nRAS,
-    output wire        SDRAM_nWE,
-
-    // User I/O / LEDs
-    output wire        LED_USER,
-    output wire        LED_POWER,
-    output wire        LED_DISK,
-    output wire  [1:0] BUTTONS,
-
-    // Serial/UART Interface
-    input  wire        UART_CTS,
-    output wire        UART_RTS,
-    input  wire        UART_RXD,
-    output wire        UART_TXD,
-    output wire        UART_DTR,
-    input  wire        UART_DSR,
-
-    input  wire  [6:0] USER_IN,
-    output wire  [6:0] USER_OUT,
-
-    input  wire        OSD_STATUS,
-
-    // MiSTer DDRAM, ADC, and HDMI video info ports
-    inout  wire  [3:0] ADC_BUS,
-    output wire        DDRAM_CLK,
-    output wire [28:0] DDRAM_ADDR,
-    output wire  [1:0] DDRAM_BURSTCNT,
-    input  wire        DDRAM_BUSY,
-    input  wire [63:0] DDRAM_DOUT,
-    input  wire        DDRAM_DOUT_READY,
-    output wire        DDRAM_RD,
-    output wire [63:0] DDRAM_DIN,
-    output wire  [7:0] DDRAM_BE,
-    output wire        DDRAM_WE,
-    input  wire [11:0] HDMI_WIDTH,
-    input  wire [11:0] HDMI_HEIGHT
+module emu
+(
+	`include "sys/emu_ports.vh"
 );
 
+    reg twiggy = 0, cpu_3a = 0;
+    wire changes_pending;  // OSD settings that wait for Apply & Reset
     wire  [5:0] CONT_core;
-    wire [15:0] D_SRAM;
 
     assign ADC_BUS  = 'Z;
     assign USER_OUT = '1;
 
+`ifdef LISA_TV525
+    assign DDRAM_CLK = clk_sys;
+`else
     assign DDRAM_CLK = 1'b0;
     assign DDRAM_ADDR = 29'b0;
-    assign DDRAM_BURSTCNT = 2'b0;
+    assign DDRAM_BURSTCNT = 8'b0;
     assign DDRAM_RD = 1'b0;
     assign DDRAM_DIN = 64'b0;
     assign DDRAM_BE = 8'b0;
     assign DDRAM_WE = 1'b0;
+`endif
     assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
     // Disk-activity LED wired to the ProFile: light on any parallel-port access
@@ -120,15 +39,19 @@ module emu (
         if (profile_active)            disk_led_cnt <= {25{1'b1}};
         else if (disk_led_cnt != 0)    disk_led_cnt <= disk_led_cnt - 1'b1;
     end
-    assign LED_DISK  = |disk_led_cnt;
+    assign LED_DISK  = {1'b0, |disk_led_cnt};
     assign LED_POWER = 0;
     assign BUTTONS   = 0;
+`ifdef LISA_TV525
+    assign VGA_SCALER = 0;
+`else
     // Lisa native video is ~720x364 @ ~22.75 kHz Hsync -- BELOW a standard VGA
     // monitor's ~31 kHz sync floor, and a scandoubler only reaches ~45.5 kHz
     // (still non-standard). Force the analog DAC to mirror the ascal-scaled,
     // standard-timing signal so a real VGA monitor can lock. (HDMI is always fed
     // by the scaler regardless; this only affects the analog output.)
     assign VGA_SCALER= 1;
+`endif
     assign VGA_DISABLE = 0;
     assign HDMI_FREEZE = 0;
     assign HDMI_BLACKOUT = 0;
@@ -148,55 +71,85 @@ module emu (
     assign UART_RTS = ~scc_rtsb_n;
     assign UART_DTR = ~scc_dtrb_n;
 
-    // Aspect Ratio Configuration (Lisa screen is approx 4:3)
+`ifdef LISA_TV525
+    // HDMI sees the full interlaced canvas, including the black borders.
+    assign VIDEO_ARX = 13'd4;
+    assign VIDEO_ARY = 13'd3;
+`else
+    // Aspect Ratio Configuration. "Original" is the real screen shape: the
+    // Lisa's ~4:3 with the H ROM, the Screen Kit's square pixels (608:431)
+    // with the 3A ROM. There is no raw pixel-count option: 720:364 would
+    // stretch the H ROM picture to ~2:1. ar 1..3 map to video_freak's
+    // Full Screen / ARC1 / ARC2 codes (ARX 1..3, ARY 0).
     wire [1:0] ar = status[10:9];
+    wire [11:0] ar_nx = cpu_3a ? 12'd608 : 12'd4;
+    wire [11:0] ar_ny = cpu_3a ? 12'd431 : 12'd3;
     video_freak video_freak
     (
         .*,
         .VGA_DE_IN(VGA_DE_core),
         .VGA_DE(),
-        .ARX((!ar) ? 12'd4 : (ar - 1'd1)),
-        .ARY((!ar) ? 12'd3 : 12'd0),
+        .ARX((!ar) ? ar_nx : {10'd0, ar}),
+        .ARY((!ar) ? ar_ny : 12'd0),
         .CROP_SIZE(0),
         .CROP_OFF(0),
         .SCALE(status[12:11])
     );
 
+`endif
     // OSD / Config String Definition
     `include "build_id.v"
     localparam CONF_STR = {
         "Apple-Lisa;UART19200:9600:4800:2400:1200:300;",
         "-;",
-        "S0,IMGVHD,Mount Hard Disk;",
-        "S1,DC4DSKIMG,Mount Floppy;",
+        "S0,IM*VHD,HDD;",
+        "H0S1,IM*DC*DSK,Floppy (Sony);",
+        "h0S1,DC*IM*DSK,Floppy (Twiggy);",
         "-;",
-        "O9A,Aspect ratio,4:3,Original,Full Screen,[ARC1];",
-        "OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+        "D2O34,RAM Size,512KB,1MB,1.5MB,2MB;",
+        "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
         "-;",
-        "O34,RAM Size,512KB,1MB,1.5MB,2MB;",
-        "O56,CPU Speed,1x (5MHz),2x,3x;",
-        "O7,CPU ROM,H ROM,3A ROM;",
-        "O8,I/O ROM,A8 ROM,40 ROM;",
-        "ODE,Screen Color,Paper White,Green CRT,Amber CRT;",
+        "P1,Video;",
+`ifdef LISA_TV525
+        "P1OIJ,CRT Filter,Strong,Adaptive,None,Mild;",
+`else
+        "P1O9A,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
+        "P1OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+`endif
+        "P1ODE,Monitor,Paper White,Green CRT,Amber CRT;",
+        "P2,Advanced;",
+        "P2O7,CPU ROM,H,3A;",
+        "P2F2,ROMBIN,Load CPU ROM;",
+        "P2-;",
+        "P2O8,I/O ROM,A8 (Sony),40 (Twiggy);",
+        "P2F3,ROMBIN,Load I/O ROM;",
+        "P2-;",
+        "D1P2OFG,XL RAM,Off,3.875MB,4MB;",
+        "D0P2OH,Sony Drive,400K,800K;",
+        "P2-;",
+        "P2OKL,LisaDAC,Off,Slot 1,Slot 2,Slot 3;",
+        "h3P2-;",
+        "h3P2-,Changes pending;",
         "-;",
-        "R0,Reset & Apply;",
+        "h3-,Changes pending;",
+        "R0,Apply & Reset;",
         "v,0;",
         "V,v",`BUILD_DATE
     };
 
     // OSD Control Status register
-    wire [31:0] status;
+    wire [127:0] status;
     wire  [1:0] buttons;
     wire [10:0] ps2_key;
     wire [24:0] ps2_mouse;
     wire        dio_download;
-    wire  [7:0] dio_index;
+    wire [15:0] dio_index;
     wire        ioctl_write;
-    wire [24:0] ioctl_addr;
+    wire [26:0] ioctl_addr;
     wire [15:0] ioctl_data;
 
     // HPS SD/disk-image signals. Two virtual drives: slot 0 = ProFile hard
-    // disk, slot 1 = Sony floppy. hps_io makes the per-slot signals arrays /
+    // disk, slot 1 = Sony or Twiggy floppy. hps_io makes the per-slot signals arrays /
     // vectors of width VDNUM; the buff_addr/dout/wr bus is shared.
     wire [31:0] sd_lba[2];
     wire  [1:0] sd_rd;
@@ -217,6 +170,10 @@ module emu (
 
         .buttons(buttons),
         .status(status),
+        // Mask bits 3..0: changes pending, XL RAM active, H ROM selected,
+        // Twiggy selected.
+        .status_menumask({12'd0, changes_pending, status[7] && (^status[16:15]),
+                          !status[7], status[8]}),
 
         .sd_lba(sd_lba),
         .sd_rd(sd_rd),
@@ -276,7 +233,7 @@ module emu (
     wire usbclk_en;        // ~12MHz usbclk clock-enable strobe, generated inside top from clk_sys
     wire pll_locked;
 
-    pll main_pll (
+    pll pll (
         .refclk(CLK_50M),
         .rst(1'b0),
         .outclk_0(clk_sys),  // 81.5 MHz system / master clock
@@ -284,11 +241,32 @@ module emu (
         .locked(pll_locked)
     );
 
+    wire rom_loading, rom_override, io_loading, io_override;
+    wire [11:0] io_addr;
+    wire [15:0] io_data;
+    wire io_read;
+    cpu_rom_override #(.BITS(11), .IO(1)) io_images (
+        .clk_sys(clk_sys), .download(dio_download), .index_in(dio_index),
+        .wr(ioctl_write), .addr(ioctl_addr), .data(ioctl_data),
+        .loading(io_loading), .select_bank(twiggy), .manual_bank(status[8]),
+        .read_addr(io_addr[11:1]),
+        .read_en(io_read), .enabled(io_override), .read_data(io_data)
+    );
+    wire [12:0] rom_addr;
+    wire [15:0] rom_data;
+    cpu_rom_override boot_images (
+        .clk_sys(clk_sys), .download(dio_download), .index_in(dio_index),
+        .wr(ioctl_write), .addr(ioctl_addr), .data(ioctl_data),
+        .loading(rom_loading), .select_bank(cpu_3a), .manual_bank(status[7]),
+        .read_addr(rom_addr), .read_en(1'b1),
+        .enabled(rom_override), .read_data(rom_data)
+    );
+
     // Reset Generator
     reg n_reset = 0;
     always_ff @(posedge clk_sys) begin
         reg [15:0] rst_cnt;
-        if (!pll_locked || status[0] || buttons[1] || RESET[0]) begin
+        if (!pll_locked || status[0] || buttons[1] || RESET || rom_loading || io_loading) begin
             rst_cnt <= '1;
             n_reset <= 0;
         end else if (rst_cnt) begin
@@ -298,17 +276,81 @@ module emu (
         end
     end
 
+    // Apply ROM, drive and capacity changes only during reset, never mid-access. Preserve
+    // saved O34 choices for H ROM and when the XL override is off.
+    logic [2:0] ram_size, ram_size_osd;
+    logic [1:0] lisadac_slot = 2'd0;
+    logic sony_800k = 1'b0;          // copy of what sony_drive samples at reset
+    wire  sony_800k_osd = status[17] && !status[8];
+    always_comb begin
+        case ({status[7], status[16:15]})
+            3'b101: ram_size_osd = 3'd4; // 3A, top 128 KiB absent
+            3'b110: ram_size_osd = 3'd5; // 3A, full 4 MiB
+            default: ram_size_osd = {1'b0, status[4:3]};
+        endcase
+    end
+    always_ff @(posedge clk_sys) begin
+        if (!n_reset) begin
+            twiggy <= status[8];
+            cpu_3a <= status[7];
+            lisadac_slot <= status[21:20];
+            ram_size <= ram_size_osd;
+            sony_800k <= sony_800k_osd;
+        end
+    end
+    // Lights "Changes pending" in the OSD until the next reset applies them.
+    assign changes_pending = (twiggy != status[8]) || (cpu_3a != status[7])
+                          || (lisadac_slot != status[21:20])
+                          || (ram_size != ram_size_osd)
+                          || (sony_800k != sony_800k_osd);
+
     // Video Output Mapping
     // CLK_VIDEO is the fast master; CE_PIXEL must strobe once per Lisa pixel
     // (DOTCK rate), otherwise the scaler samples 4x too fast and the HPS computes
     // a bogus (1x1) resolution. pixel_ce comes out of the core as dotck_en.
-    wire pixel_ce;
-    assign CLK_VIDEO = clk_sys;
-    assign CE_PIXEL  = pixel_ce;
+    wire pixel_ce, pixel_ce_raw, speed_4x;
 
+    // The Lisa's power state (the COP's ON output), synchronized. While the
+    // Lisa is off the core freezes, video included, and the scaler would keep
+    // showing the last frame. Both builds show black instead, as a real Lisa's
+    // switched-off CRT would. Only the MiSTer-side picture changes; the
+    // emulated machine is untouched.
+    wire       lisa_on;
+    reg  [1:0] lisa_on_s = 2'b00;
+    always @(posedge clk_sys) lisa_on_s <= {lisa_on_s[0], lisa_on};
+    wire       lisa_off = !lisa_on_s[1];
+    // Pixel enable for the scaler side: the core's own while on, and the same
+    // DOTCK rate ungated while off so the stand-in raster keeps running.
+    wire       vid_ce = lisa_off ? pixel_ce_raw : pixel_ce;
+`ifdef LISA_TV525
+    wire tv_de, tv_line, tv_frame;
+    wire clk_tv, tv_locked;
+    pll_tv tv525_pll (
+        .refclk(CLK_50M), .rst(1'b0), .outclk_0(clk_tv), .locked(tv_locked)
+    );
+    reg [1:0] tv_reset_pipe = 2'b11;
+    always @(posedge clk_tv or negedge tv_locked) begin
+        if (!tv_locked) tv_reset_pipe <= 2'b11;
+        else tv_reset_pipe <= {tv_reset_pipe[0], 1'b0};
+    end
+    reg tv_mem_reset_meta = 1, tv_mem_reset = 1;
+    always @(posedge clk_sys) begin
+        tv_mem_reset_meta <= !pll_locked;
+        tv_mem_reset <= tv_mem_reset_meta;
+    end
+    assign CLK_VIDEO = clk_tv;
+    assign CE_PIXEL = 1'b1;
+`else
+    assign VGA_F1 = 0;
+    assign CLK_VIDEO = clk_sys;
+    assign CE_PIXEL  = vid_ce;
+
+`endif
     wire _VSYNC_core;
     wire _HSYNC_core;
     wire VID_core;
+    wire dbg_va, dbg_clr;
+`ifndef LISA_TV525
     wire VGA_DE_core;
 
     // ---- Regenerated, self-consistent raster (HS + VS + DE from ONE ref) ----
@@ -328,7 +370,7 @@ module emu (
     //   [10:0]  h_de_start  dot offset from line start to DE open (def 18)
     //   [15:11] (reserved)
     // so the picture can be centred without a rebuild.
-    wire dbg_va, dbg_clr;
+
     wire [15:0] vid_src;
     // The Lisa's active video straddles the raw _HSYNC pulse (content sits at
     // ~[370..line_end)+[0..194), i.e. wrapped around hcnt=0). So we shift the
@@ -350,10 +392,24 @@ module emu (
     // straddles _HSYNC -> the ~50px left white bar. Now the horizontal offset is
     // just the read pointer X0 (live-tunable on the LVID source) and the DE
     // window is fixed, so no bar is possible at any offset.
-    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd70  : vid_src[10:0];
-    wire [10:0] origin_delay= (vid_src[15:11] == 5'd0) ? 11'd144 : {vid_src[15:11], 4'b0};
+    // Two rasters, picked by the CPU ROM option (status[7]), because the 3A
+    // boot ROM ships with the Macintosh XL Screen Kit's video state ROM:
+    //   H  ROM: 720x364, 56-word (896-dot) lines, _HSYNC rises at word 43
+    //   3A ROM: 608x431 square pixels, 48-word (768-dot) lines, _HSYNC at 37
+    // Both figures come straight from VSROM_{H,3A}.mem (bit 0 = end of line,
+    // bit 2 = _clr_vid_clk, low outside the active fetch, bit 6 = _HSYNC).
+    // Content starts (line_words - hs_word) * 16 + ~7 dots after _HSYNC rises:
+    // 215 for H, 183 for 3A. An origin of 144 (H) or 112 (3A) puts the line
+    // origin in the blanking gap and both pictures at buffer index 71.
+    reg mode_3a = 1'b0;
+    always_ff @(posedge clk_sys) mode_3a <= cpu_3a;
 
-    localparam [10:0] H_ACTIVE = 11'd720;  // active dots per line
+    wire [10:0] x0_read     = (vid_src[10:0] == 11'd0) ? 11'd71 : vid_src[10:0];
+    wire [10:0] origin_def  = mode_3a ? 11'd112 : 11'd144;
+    wire [10:0] origin_delay= (vid_src[15:11] == 5'd0) ? origin_def
+                                                        : {vid_src[15:11], 4'b0};
+
+    wire [10:0] H_ACTIVE = mode_3a ? 11'd608 : 11'd720; // active dots per line
     localparam [10:0] HS_WIDTH = 11'd64;   // regenerated HS pulse width
     localparam [10:0] DE_START = 11'd20;   // fixed DE window start (dots from origin)
 
@@ -371,6 +427,29 @@ module emu (
     // real pulses in the blanking that MiSTer's sync_fix + scandoubler
     // understand. (A regenerated HS confused that chain and made the scaler
     // measure an ~11px active width.)
+    // Stand-in raster while the Lisa is off: the same line length, line count
+    // and vertical blank as the selected video ROM (measured from the VSROMs
+    // in simulation: H 896 dots x 379 lines, 15 blank; 3A 768 x 450, 19
+    // blank), with black pixels. It replaces the frozen core signals below,
+    // so the scaler sees an unchanged mode and just a dark screen.
+    wire [9:0] OFF_DOTS  = mode_3a ? 10'd768 : 10'd896;
+    wire [8:0] OFF_LINES = mode_3a ? 9'd450  : 9'd379;
+    wire [8:0] OFF_VIS   = mode_3a ? 9'd431  : 9'd364;
+    reg  [9:0] off_dot  = 10'd0;
+    reg  [8:0] off_line = 9'd0;
+    always_ff @(posedge clk_sys) if (pixel_ce_raw) begin
+        if (off_dot >= OFF_DOTS - 10'd1) begin
+            off_dot  <= 10'd0;
+            off_line <= (off_line >= OFF_LINES - 9'd1) ? 9'd0 : off_line + 9'd1;
+        end else
+            off_dot  <= off_dot + 10'd1;
+    end
+    // _HSYNC rises once per line (dot 64); VA flips at the line start, before
+    // that edge, so the anchoring below sees it on a line boundary.
+    wire hsync_n = lisa_off ? (off_dot >= 10'd64)    : _HSYNC_core;
+    wire va_now  = lisa_off ? (off_line >= OFF_VIS)  : dbg_va;
+    wire vid_bit = lisa_off ? 1'b0                   : VID_core;
+
     reg  [10:0] hcnt = 0;      // dots since line start (_HSYNC rising)
     reg  v_active = 0;
     // Vertical active = a COUNTER of exactly V_ACTIVE lines, anchored to the
@@ -386,28 +465,27 @@ module emu (
     // (reset hcnt at its rising edge), horizontal active = a 720-dot window at a
     // tunable offset h_de_start; vertical = a fixed 364-line counter clocked by
     // _HSYNC and anchored to VA_overflow's (clean) falling edge.
-    // The FIRST active line after VA_overflow falls is a short/transition line
-    // (~751 dots vs 895) — VA falls mid-line. video_freak/ascal measure that
-    // first line, so we SKIP it: anchor the 363-line active window on the line
-    // AFTER VA falls, so the first measured line is a full 895-dot line.
-    localparam [9:0] V_ACTIVE = 10'd363;
+    // VA_overflow falls mid-line, and the picture's first word is fetched later
+    // on that same line (simulated against both VSROMs: row 0 loads at dot 214
+    // (H) or 182 (3A) of the line before the _HSYNC that first sees VA low).
+    // The display reads the previous line's capture, so the window opens on
+    // that _HSYNC and every row is shown. DE comes from the fixed window, so
+    // there is no short first line to skip any more; skipping one dropped row 0.
+    wire [9:0] V_ACTIVE = mode_3a ? 10'd431 : 10'd364;
     reg hs_de = 1;
     reg va_line = 1;                 // VA_overflow sampled at previous line
-    reg va_fell = 0;                 // VA fell last line -> anchor on THIS one
     reg [9:0] vcnt = 10'd511;        // >=V_ACTIVE => vertically blanked
     reg [10:0] since_hs = 11'd2047;  // dots since raw _HSYNC rising
     reg hs_out = 1;                  // regenerated HS (active high pulse at origin)
-    always_ff @(posedge clk_sys) if (pixel_ce) begin
-        hs_de <= _HSYNC_core;
-        if (!hs_de && _HSYNC_core) begin          // raw _HSYNC rising = line marker
+    always_ff @(posedge clk_sys) if (vid_ce) begin
+        hs_de <= hsync_n;
+        if (!hs_de && hsync_n) begin          // raw _HSYNC rising = line marker
             since_hs <= 11'd0;
-            if (!dbg_va && va_line)               // VA just FELL: arm (skip this line)
-                va_fell <= 1'b1;
-            else if (va_fell) begin               // next line = first FULL active line
-                va_fell <= 1'b0; vcnt <= 10'd0;
-            end else if (vcnt < 10'd511)
+            if (!va_now && va_line)               // VA just FELL: row 0 shows now
+                vcnt <= 10'd0;
+            else if (vcnt < 10'd511)
                 vcnt <= vcnt + 10'd1;
-            va_line <= dbg_va;
+            va_line <= va_now;
         end else if (since_hs != 11'd2047) begin
             since_hs <= since_hs + 11'd1;
         end
@@ -417,15 +495,15 @@ module emu (
             wr_sel <= ~wr_sel;                    // new line origin -> ping-pong
         end else
             hcnt   <= hcnt + 11'd1;
-        v_active <= (vcnt < V_ACTIVE);            // exactly 364 active lines
+        v_active <= (vcnt < V_ACTIVE);            // fixed active line count
         hs_out   <= (hcnt < HS_WIDTH);            // regen HS at origin (in blank)
     end
 
     // Line-buffer capture (write this line) + display read (previous line).
     // Both gated by pixel_ce; the read is registered (1-cycle latency), and DE
     // is delayed to match, so pixel and DE stay aligned within the fixed window.
-    always_ff @(posedge clk_sys) if (pixel_ce) begin
-        lbuf[{wr_sel, hcnt[9:0]}] <= VID_core;      // capture at dots-from-origin
+    always_ff @(posedge clk_sys) if (vid_ce) begin
+        lbuf[{wr_sel, hcnt[9:0]}] <= vid_bit;      // capture at dots-from-origin
         rd_bit  <= lbuf[{~wr_sel, rd_addr[9:0]}];   // read the completed line
         de_pipe <= in_de & v_active;
     end
@@ -441,11 +519,11 @@ module emu (
     // after it is a full 720-wide DE.
     reg hs_dv = 1, va_dv = 0, va_armed = 0, vs_out_r = 0;
     reg [1:0] vs_cnt = 0;
-    always_ff @(posedge clk_sys) if (pixel_ce) begin
-        hs_dv <= _HSYNC_core;
-        va_dv <= dbg_va;
-        if (dbg_va && !va_dv) va_armed <= 1'b1;        // VA_overflow rose -> arm
-        if (!hs_dv && _HSYNC_core) begin               // _HSYNC rising = line boundary
+    always_ff @(posedge clk_sys) if (vid_ce) begin
+        hs_dv <= hsync_n;
+        va_dv <= va_now;
+        if (va_now && !va_dv) va_armed <= 1'b1;        // VA_overflow rose -> arm
+        if (!hs_dv && hsync_n) begin               // _HSYNC rising = line boundary
             if (va_armed) begin
                 vs_out_r <= 1'b1; vs_cnt <= 2'd0; va_armed <= 1'b0;
             end else if (vs_out_r) begin
@@ -544,6 +622,9 @@ module emu (
         .source_initial_value ("0"), .enable_metastability ("NO")
     ) u_vid_probe ( .source(vid_src), .probe(vid_dbg), .source_clk(clk_sys), .source_ena(1'b1) );
 
+`else
+    wire rd_bit = VID_core;
+`endif
     // Color palette mapping (OSD selection supported). Pixel comes from the
     // line buffer (rd_bit), aligned to the fixed DE window.
     wire [7:0] gray = rd_bit ? 8'hFF : 8'h00;
@@ -568,6 +649,31 @@ module emu (
             end
         endcase
     end
+`ifdef LISA_TV525
+    // The TV raster free-runs on clk_tv and replays the last captured frame,
+    // so blanking for a powered-off Lisa happens here, at the output.
+    wire [23:0] tv_rgb;
+    reg  [1:0]  tv_off_s = 2'b11;
+    always @(posedge clk_tv) tv_off_s <= {tv_off_s[0], lisa_off};
+    assign {VGA_R,VGA_G,VGA_B} = tv_off_s[1] ? 24'd0 : tv_rgb;
+    // Capture and DDR share clk_sys. Guest resets abort only capture.
+    tv525_pipeline #(.FILTER_ENABLE(1)) crt_tv (
+        .clk_source(clk_sys), .source_reset(!n_reset || tv_mem_reset),
+        .source_ce(pixel_ce), .source_de(tv_de), .source_line(tv_line),
+        .source_frame(tv_frame), .source_width(cpu_3a ? 10'd608 : 10'd720),
+        .source_height(cpu_3a ? 9'd431 : 9'd364),
+        .source_rgb({vga_r_val,vga_g_val,vga_b_val}), .filter_mode({~status[19], status[18]}),
+        .clk_mem(clk_sys), .inhibit(tv_mem_reset),
+        .clk_tv(clk_tv), .reset_tv(tv_reset_pipe[1]),
+        .rgb(tv_rgb), .hs(VGA_HS), .vs(VGA_VS),
+        .de(VGA_DE), .field_id(VGA_F1), .csync_n(),
+        .address(DDRAM_ADDR), .burstcount(DDRAM_BURSTCNT),
+        .writedata(DDRAM_DIN), .byteenable(DDRAM_BE),
+        .read(DDRAM_RD), .write(DDRAM_WE), .waitrequest(DDRAM_BUSY),
+        .readdatavalid(DDRAM_DOUT_READY), .readdata(DDRAM_DOUT),
+        .published(), .dropped(), .repeated(), .overflows(), .underruns()
+    );
+`else
     assign VGA_R = vga_r_val;
     assign VGA_G = vga_g_val;
     assign VGA_B = vga_b_val;
@@ -578,14 +684,21 @@ module emu (
     assign VGA_VS = _VSYNC_out;
     assign VGA_DE = VGA_DE_core;
 
+`endif
     // Audio Output Conversion
-    // Square wave output (TONE) combined with 3-bit volume attenuation (VC)
+    // Square wave output (TONE) combined with 3-bit volume attenuation (VC),
+    // mixed with the LisaDAC card. Samples are signed (AUDIO_S = 1); with
+    // AUDIO_S = 0 the framework flips the top bit and the beeper's volume
+    // ran backwards.
     wire TONE_core;
     wire [2:0] VC_core;
+    wire signed [15:0] lisadac_audio;
     reg [15:0] audio_sample;
     always_ff @(posedge clk_sys) begin
         // Volume levels: maps VC volume level to 15-bit amplitude
         reg [14:0] ampl;
+        reg signed [15:0] tone_s;
+        reg signed [16:0] mix;
         case (VC_core)
             3'd0: ampl <= 15'd0;
             3'd1: ampl <= 15'd2000;
@@ -596,12 +709,19 @@ module emu (
             3'd6: ampl <= 15'd18000;
             3'd7: ampl <= 15'd24000;
         endcase
-        audio_sample <= TONE_core ? {1'b0, ampl} : {1'b1, ~ampl + 1'b1};
+        tone_s = TONE_core ? $signed({1'b0, ampl}) : -$signed({1'b0, ampl});
+        mix = tone_s + lisadac_audio;
+        if (mix > 17'sd32767)
+            audio_sample <= 16'h7FFF;
+        else if (mix < -17'sd32768)
+            audio_sample <= 16'h8000;
+        else
+            audio_sample <= mix[15:0];
     end
     assign AUDIO_L = audio_sample;
     assign AUDIO_R = audio_sample;
-    assign AUDIO_S = 1'b0;
-    assign AUDIO_MIX = 1'b0;
+    assign AUDIO_S = 1'b1;
+    assign AUDIO_MIX = 2'b00;
 
     // SDRAM Controller Interface
     wire _CE_SRAM;
@@ -609,22 +729,19 @@ module emu (
     wire _WE_SRAM;
     wire _UDS_SRAM;
     wire _LDS_SRAM;
-    wire [20:1] A_SRAM;
+    wire [21:1] A_SRAM;
     wire _RAS_SRAM;   // RAM-size-inhibited RAS (T0), from top/mem_board_2mb
     wire _CAS_SRAM;   // RAM-size-inhibited CAS (T2)
 
     // Deterministic, Lisa-cycle-locked SDRAM controller (rtl/sdram_lisa.sv):
     // ACTIVATE on _RAS (T0), READ/WRITE on _CAS (T2), auto-precharge, refresh in
     // idle. Read data is available within the memory cycle at every CPU speed
-    // (1x..4x). The core (top) exchanges RAM data over the tri-state D_SRAM: it
-    // drives write data during writes (SRAM_BUS_DIR=0 inside top) and samples
-    // read data during reads. So drive D_SRAM with the controller's read data
-    // while a read is in progress (_OE_SRAM low), and feed write data from it.
+    // (1x..4x). Keep controller read and write data on separate buses.
     wire [15:0] sdram_dout;
+    wire [15:0] sdram_din;
     wire        sdram_we  = _OE_SRAM;    // _OE_SRAM = ~R_W ; 1 = write cycle
     wire        sdram_wrl = ~_LDS_SRAM;  // low byte written (during a write)
     wire        sdram_wrh = ~_UDS_SRAM;  // high byte written
-    assign D_SRAM = _OE_SRAM ? 16'bZ : sdram_dout;
 
     // Deterministic SDRAM controller instance (replaces the async req/ack bridge
     // + Sorgelig arbiter). It phase-locks to the Lisa memory cycle so read data
@@ -648,6 +765,7 @@ module emu (
         .init(!pll_locked),
         .clk(clk_sys),
         .dotck_en(pixel_ce),
+        .speed_4x(speed_4x),
 
         .ras_n(_RAS_SRAM),
         .cas_n(_CAS_SRAM),
@@ -655,7 +773,7 @@ module emu (
         .we(sdram_we),
         .wrl(sdram_wrl),
         .wrh(sdram_wrh),
-        .din(D_SRAM),
+        .din(sdram_din),
         .dout(sdram_dout),
         .rd_dly(2'b00),                 // proven-correct read capture
         .refresh_cnt(sdram_refresh_cnt),
@@ -815,18 +933,19 @@ module emu (
         .sd_buff_addr(sd_buff_addr),
         .sd_buff_dout(sd_buff_dout),
         .sd_buff_din(sd_buff_din[0]),
-        .sd_buff_wr(sd_buff_wr),
+        .sd_buff_wr(sd_buff_wr && sd_ack[0]),
         .img_mounted(img_mounted[0]),
+        .img_readonly(img_readonly),
         .img_size(img_size)
     );
 
-    // ---- Sony 3.5" 400K floppy drive (slot 1) ------------------------------
+    // ---- Sony or lower Twiggy drive (slot 1) ------------------------------
     // Attaches to the Lisa FDC's internal (ESFLOPPY) drive boundary exposed by
     // top.sv. In Sony mode (IO_ROM_SEL=status[8]=0, FLOPPY_SRC=0) top ties
     // RDA==SNS to the single wire flp_rda that this drive drives.
     wire [3:0] flp_PH;
     wire       flp_HDS, flp_MT0, flp_MT1, flp_DR0n, flp_DR1n, flp_WRD, flp_WRQn, flp_PWM;
-    wire       flp_rda;
+    wire       flp_rda, flp_sns;
     wire       flp_disk_present;
 
     sony_drive sony_i (
@@ -834,6 +953,8 @@ module emu (
         .reset(!n_reset),
 
         // drive-mechanism boundary (from top.sv ESFLOPPY outputs)
+        .twiggy(twiggy), .sns(flp_sns),
+        .drive800k(status[17] && !status[8]),
         .PH(flp_PH),
         .HDS(flp_HDS),
         .MT0(flp_MT0),
@@ -869,19 +990,43 @@ module emu (
     // the ProFile. The RTC seed no longer gates power-on (it now runs AFTER the COP
     // is powered -- see the IO_board seed sequencer -- since the COP ignores
     // commands while off), which also removes a seed<->power deadlock.
+    //
+    // Apply & Reset only resets the CPU side; the COP keeps its power state. So
+    // a reset while the Lisa is OFF re-arms the automatic press (counted from
+    // the end of the reset), otherwise the machine would stay dark. A reset
+    // while it is ON never presses, since a press then would request shutdown.
+    //
+    // F11 fires once per physical press: a typematic repeat of the make code
+    // (key held down) would otherwise land as a second press and undo the
+    // first. If no F11 event arrives for ~1.6 s (longer than any typematic
+    // delay), a missed key-up is assumed and the next make counts again.
     reg [27:0] pwron_cnt = 28'd0;
     reg        auto_pwr_done = 1'b0;
     reg [19:0] pwr_pulse = 20'd0;    // nonzero => _PWRSW asserted (a press in progress)
     reg        ps2_tgl_d = 1'b0;
+    reg        f11_held = 1'b0;
+    reg [27:0] f11_quiet = 28'd0;    // clk_sys ticks since the last F11 event
+    wire      ps2_evt = ps2_key[10] != ps2_tgl_d;
+    wire       f11_evt = ps2_evt && !ps2_key[8] && ps2_key[7:0] == 8'h78;
     always @(posedge clk_sys) begin
         if (!pwron_cnt[27]) pwron_cnt <= pwron_cnt + 28'd1;
         if (pwron_cnt[25] && !auto_pwr_done) begin          // one automatic power-on press
             auto_pwr_done <= 1'b1;
             pwr_pulse     <= 20'hFFFFF;
         end
-        ps2_tgl_d <= ps2_key[10];                           // F11 (scancode 0x78) key-down
-        if (ps2_key[10] != ps2_tgl_d && ps2_key[9] && !ps2_key[8] && ps2_key[7:0] == 8'h78)
-            pwr_pulse <= 20'hFFFFF;                          // = a power-button press (toggle)
+        if (!n_reset && !lisa_on_s[1]) begin                 // reset while off: re-arm
+            pwron_cnt     <= 28'd0;
+            auto_pwr_done <= 1'b0;
+        end
+        ps2_tgl_d <= ps2_key[10];
+        if (!f11_quiet[27]) f11_quiet <= f11_quiet + 28'd1;
+        if (f11_quiet[27]) f11_held <= 1'b0;                 // lost key-up: forget
+        if (f11_evt) begin                                   // F11 (scancode 0x78)
+            f11_held  <= ps2_key[9];
+            f11_quiet <= 28'd0;
+            if (ps2_key[9] && !f11_held)
+                pwr_pulse <= 20'hFFFFF;                      // = a power-button press (toggle)
+        end
         if (pwr_pulse != 0) pwr_pulse <= pwr_pulse - 20'd1;
     end
     wire lisa_pwrsw_n = (pwr_pulse == 20'd0);               // active-low press
@@ -903,6 +1048,8 @@ module emu (
         // Audio
         .TONE(TONE_core),
         .VC(VC_core),
+        .LISADAC_SLOT(lisadac_slot),
+        .LISADAC_AUDIO(lisadac_audio),
 
         // HDMI (unused, assign outputs to dummy ports)
         .HDMI_CLK_N(),
@@ -917,16 +1064,17 @@ module emu (
         ._UDS_SRAM(_UDS_SRAM),
         ._LDS_SRAM(_LDS_SRAM),
         .A_SRAM(A_SRAM),
-        .D_SRAM(D_SRAM),
+        .DIN_SRAM(sdram_dout),
+        .DOUT_SRAM(sdram_din),
         ._RAS_SRAM(_RAS_SRAM),
         ._CAS_SRAM(_CAS_SRAM),
 
-        // Floppy: internal Sony 400K drive (sony_drive), attached via ESFLOPPY.
-        .RAM_SEL(status[4:3]),
+        // Floppy: internal Sony or Twiggy drive, attached via ESFLOPPY.
+        .RAM_SEL(ram_size),
         .ESFLOPPY_COMM_BUS(),
         .RDA_ESFLOPPY(flp_rda),   // drive -> Lisa (RDA == SNS in Sony mode)
-        .WRD_ESFLOPPY(flp_WRD),   // Lisa -> drive (write, unused read-only)
-        .SNS_ESFLOPPY(1'b1),      // unused: top re-derives SNS from RDA in Sony mode
+        .WRD_ESFLOPPY(flp_WRD),   // Lisa -> drive
+        .SNS_ESFLOPPY(flp_sns),
         ._WRQ_ESFLOPPY(flp_WRQn),
         .HDS_ESFLOPPY(flp_HDS),
         .PH_ESFLOPPY(flp_PH),
@@ -1006,16 +1154,17 @@ module emu (
         .INTERNAL_SCC_EN(),
 
         ._PWRSW(lisa_pwrsw_n), // Auto power-on pulse (was tied 1'b1 = never on)
-        .ON(),
+        .ON(lisa_on),
         ._RSTSW(n_reset),
         ._RESET(),
         ._NMISW(1'b1), // NMI switch normally open (high)
 
-        // 4x (== 2'b11) is unstable (memory cycle 1 clk short) — clamp to 3x so a
-        // stale config word or OSD wrap can never select it.
-        .SPEED_SEL(status[6:5] == 2'b11 ? 2'b10 : status[6:5]),
-        .CPU_ROM_SEL(status[7]),
-        .IO_ROM_SEL(status[8]),
+        .SPEED_SEL(status[6:5]),
+        .speed_4x(speed_4x),
+        .CPU_ROM_SEL(cpu_3a),
+        .rom_addr(rom_addr), .rom_override(rom_override), .rom_data(rom_data),
+        .IO_ROM_SEL(twiggy),
+        .io_addr(io_addr), .io_read(io_read), .io_data(io_data), .io_override(io_override),
         .usbclk_en(usbclk_en),
 
         // RTC clock seeding: packet + trigger down, seed-complete back up
@@ -1026,6 +1175,10 @@ module emu (
 
         .pll_locked(pll_locked), // DEBUG (bring-up ISSP)
         .pixel_ce(pixel_ce), // DOTCK-rate pixel enable -> CE_PIXEL
+        .pixel_ce_raw(pixel_ce_raw), // same, ungated by power (stand-in raster)
+`ifdef LISA_TV525
+        .tv_de(tv_de), .tv_line(tv_line), .tv_frame(tv_frame),
+`endif
         .dbg_va(dbg_va),   // VA_overflow -> vertical blank
         .dbg_clr(dbg_clr)  // _clr_vid_clk -> horizontal active start
     );

@@ -42,8 +42,7 @@ module simtop(
     logic _WE_SRAM;
     logic _UDS_SRAM;
     logic _LDS_SRAM;
-    logic [20:1] A_SRAM;
-    wire [15:0] D_SRAM;
+    logic [21:1] A_SRAM;
 
     wire [7:0] ESFLOPPY_COMM_BUS;
     logic WRD_ESFLOPPY;
@@ -121,6 +120,8 @@ module simtop(
 
         .TONE(TONE),
         .VC(VC),
+        .LISADAC_SLOT(2'd0),
+        .LISADAC_AUDIO(),
 
         .HDMI_CLK_N(HDMI_CLK_N),
         .HDMI_CLK_P(HDMI_CLK_P),
@@ -133,9 +134,10 @@ module simtop(
         ._UDS_SRAM(_UDS_SRAM),
         ._LDS_SRAM(_LDS_SRAM),
         .A_SRAM(A_SRAM),
-        .D_SRAM(D_SRAM),
+        .DIN_SRAM(16'b0),
+        .DOUT_SRAM(),
 
-        .RAM_SEL(2'b11),
+        .RAM_SEL(3'd3),
 
         .ESFLOPPY_COMM_BUS(ESFLOPPY_COMM_BUS),
         .RDA_ESFLOPPY(1'b1),
@@ -240,6 +242,8 @@ module simtop(
 
         .SPEED_SEL(2'b00),
         .CPU_ROM_SEL(1'b0),
+        .rom_addr(), .rom_override(1'b0), .rom_data(16'd0),
+        .io_addr(), .io_read(), .io_data(16'd0), .io_override(1'b0),
         .IO_ROM_SEL(1'b0)
     );
 

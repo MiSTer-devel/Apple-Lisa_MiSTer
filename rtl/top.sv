@@ -34,6 +34,10 @@ module top(
         output logic TONE,
         output logic [2:0] VC,
 
+        // LisaDAC sound card: 0 = not fitted, 1-3 = expansion slot
+        input logic [1:0] LISADAC_SLOT,
+        output logic signed [15:0] LISADAC_AUDIO,
+
         output logic HDMI_CLK_N,
         output logic HDMI_CLK_P,
         output logic [2:0] HDMI_D_N,
@@ -44,13 +48,14 @@ module top(
         output logic _WE_SRAM,
         output logic _UDS_SRAM,
         output logic _LDS_SRAM,
-        output logic [20:1] A_SRAM,
-        inout logic [15:0] D_SRAM,
+        output logic [21:1] A_SRAM,
+        input logic [15:0] DIN_SRAM,
+        output logic [15:0] DOUT_SRAM,
         // RAM-size-inhibited RAS/CAS for the deterministic SDRAM controller.
         output logic _RAS_SRAM,
         output logic _CAS_SRAM,
 
-        input logic [1:0] RAM_SEL,
+        input logic [2:0] RAM_SEL,
 
         inout logic [5:0] ESFLOPPY_COMM_BUS,
         input logic RDA_ESFLOPPY,
@@ -153,7 +158,14 @@ module top(
 
         input logic [1:0] SPEED_SEL,
         input logic CPU_ROM_SEL,
+        output wire [12:0] rom_addr,
+        input wire rom_override,
+        input wire [15:0] rom_data,
         input logic IO_ROM_SEL,
+        output wire [11:0] io_addr,
+        output wire io_read,
+        input wire [15:0] io_data,
+        input wire io_override,
 
         // RTC clock seeding (from Lisa.sv rtc_lisa -> IO_board COP sequencer)
         input  logic [63:0] rtc_nibbles,
@@ -164,7 +176,12 @@ module top(
         output logic usbclk_en, // ~12MHz usbclk clock-enable (usb runs on clk_sys now)
         input logic clk_sys,  // 81.50016 MHz master clock; all Lisa clocks are divided from this
         input logic pll_locked, // DEBUG (bring-up ISSP): main_pll locked status
+        output wire speed_4x,
         output logic pixel_ce, // DOTCK-rate pixel clock-enable for the MiSTer video scaler (CE_PIXEL)
+        output logic pixel_ce_raw, // same rate, kept running while the Lisa is off
+`ifdef LISA_TV525
+        output wire tv_de, tv_line, tv_frame,
+`endif
         output logic dbg_va,   // VA_overflow (high during vertical blanking)
         output logic dbg_clr   // _clr_vid_clk (marks horizontal active start)
     );
@@ -210,6 +227,7 @@ module top(
     logic _BG;
     logic [15:0] BD;
     logic [15:0] BD_CPU;
+    wire [7:0] BD_write;
     logic BD_OE_CPU;
     logic [15:0] BD_IO;
     logic BD_OE_IO;
@@ -246,7 +264,7 @@ module top(
     logic MREAD;
     logic _CAS;
     logic _RAS;
-    logic A20;
+    logic A20, A21;
     logic _HDER; // Original is open-collector, we're making it a regular logic signal instead that gets muxed here in the top module
     logic _HDER_CPU; // It gets muxed from these
     logic HDER_OE_CPU;
@@ -268,9 +286,6 @@ module top(
     assign _BGACK = 1'b1;
     assign _LDMA = 1'b1;
     assign _BR = 1'b1;
-    assign _INT0 = 1'b1;
-    assign _INT1 = 1'b1;
-    assign _INT2 = 1'b1;
 
     logic sysclk_ibuf;
 
@@ -309,6 +324,7 @@ module top(
         .clk_sys(clk_sys),
         .speed_sel(speed_sel_eff),
         .dotck_en(dotck_en_raw),
+        .speed_4x(speed_4x),
         .c16m_en(c16m_en_raw),
         .c5m_en(c5m_en_raw),
         .copck2x_en(copck2x_en),
@@ -385,6 +401,7 @@ module top(
 
     // Pixel clock-enable for the MiSTer scaler: one strobe per DOTCK (Lisa pixel).
     assign pixel_ce = dotck_en;
+    assign pixel_ce_raw = dotck_en_raw;
 
     // Expose the core's raw blanking signals; Lisa.sv reconstructs a clean
     // 720-wide horizontal DE window from them (VA_overflow = vertical blank,
@@ -530,6 +547,7 @@ module top(
         ._BR(_BR),
         ._BG(_BG),
         .BD_in(BD),
+        .BD_write(BD_write),
         .BD_out(BD_CPU),
         .BD_OE(BD_OE_CPU),
         .A_OUT(A),
@@ -564,6 +582,7 @@ module top(
         ._CAS(_CAS),
         ._RAS(_RAS),
         .A20(A20),
+        .A21(A21),
         ._HSYNC(_HSYNC),
         ._HDER_in(_HDER),
         ._HDER_out(_HDER_CPU),
@@ -576,10 +595,14 @@ module top(
         ._NMI(_NMI),
 
         .VAL_LED(VAL_LED),
+`ifdef LISA_TV525
+        .tv_de(tv_de), .tv_line(tv_line), .tv_frame(tv_frame),
+`endif
         .INVID(~INVID),
         .E_pos_phase(E_pos_phase),
         .E_neg_phase(E_neg_phase),
         .CPU_ROM_SEL(CPU_ROM_SEL),
+        .rom_addr(rom_addr), .rom_override(rom_override), .rom_data(rom_data),
         .VA_overflow(VA_overflow),
         ._clr_vid_clk(_clr_vid_clk),
         .SPEED_SEL(SPEED_SEL),
@@ -618,6 +641,52 @@ module top(
     logic _CRES_in;
     logic _CRES_out;
 
+    // LisaDAC sound card in the slot picked by LISADAC_SLOT. Slot 1 is
+    // _SL0/_INT0/_IAK0 (I/O $0000, level 5), slot 2 level 4, slot 3 level 3.
+    logic        lisadac_SL;
+    logic        lisadac_IAK;
+    logic        lisadac_INT;
+    logic [15:0] BD_DAC;
+    logic        BD_OE_DAC;
+    logic        _DTACK_DAC;
+    logic        DTACK_OE_DAC;
+    logic        _VPA_DAC;
+    logic        VPA_OE_DAC;
+
+    always_comb begin
+        case (LISADAC_SLOT)
+            2'd1: begin lisadac_SL = _SL0; lisadac_IAK = _IAK0; end
+            2'd2: begin lisadac_SL = _SL1; lisadac_IAK = _IAK1; end
+            2'd3: begin lisadac_SL = _SL2; lisadac_IAK = _IAK2; end
+            default: begin lisadac_SL = 1'b1; lisadac_IAK = 1'b1; end
+        endcase
+    end
+
+    lisadac lisadac_card (
+        .clk_sys(clk_sys),
+        ._RESET(_RESET),
+        .present(LISADAC_SLOT != 2'd0),
+        ._SL(lisadac_SL),
+        .A(A),
+        .READ(READ),
+        ._UDS(_UDS),
+        ._LDS(_LDS),
+        .BD_in(BD),
+        .BD_out(BD_DAC),
+        .BD_OE(BD_OE_DAC),
+        ._DTACK(_DTACK_DAC),
+        .DTACK_OE(DTACK_OE_DAC),
+        ._IAK(lisadac_IAK),
+        ._VPA(_VPA_DAC),
+        .VPA_OE(VPA_OE_DAC),
+        ._INT(lisadac_INT),
+        .audio(LISADAC_AUDIO)
+    );
+
+    assign _INT0 = (LISADAC_SLOT == 2'd1) ? lisadac_INT : 1'b1;
+    assign _INT1 = (LISADAC_SLOT == 2'd2) ? lisadac_INT : 1'b1;
+    assign _INT2 = (LISADAC_SLOT == 2'd3) ? lisadac_INT : 1'b1;
+
     // Here we mux VPA from the CPU board, I/O board, and expansion slots together
     always_comb begin
         // If the CPU board is trying to assert VPA, let it through
@@ -626,6 +695,8 @@ module top(
         // Otherwise, if the I/O board is trying to assert VPA, let it through
         end else if (VPA_OE_IO) begin
             _VPA <= _VPA_IO;
+        end else if (VPA_OE_DAC) begin
+            _VPA <= _VPA_DAC;
         // And otherwise, nothing is trying to drive it, so make sure it's deasserted
         end else begin
             _VPA <= 1'b1;
@@ -639,6 +710,8 @@ module top(
             _DTACK <= _DTACK_CPU;
         end else if (DTACK_OE_IO) begin
             _DTACK <= _DTACK_IO;
+        end else if (DTACK_OE_DAC) begin
+            _DTACK <= _DTACK_DAC;
         end else begin
             _DTACK <= 1'b1;
         end
@@ -651,6 +724,8 @@ module top(
             BD <= BD_CPU;
         end else if (BD_OE_IO) begin
             BD <= BD_IO;
+        end else if (BD_OE_DAC) begin
+            BD <= BD_DAC;
         end else begin
             BD <= 16'b0;
         end
@@ -689,10 +764,6 @@ module top(
             _SFER = 1'b1;
         end
     end
-
-    assign _INT0 = 1'b1;
-    assign _INT1 = 1'b1;
-    assign _INT2 = 1'b1;
 
     assign _IRQ = 1'b1;
 
@@ -1109,6 +1180,7 @@ module top(
         ._BG0(_BG0),
         ._BG(_BG),
         .BD_in(BD),
+        .BD_write(BD_write),
         .BD_out(BD_IO),
         .BD_OE(BD_OE_IO),
         .A(A),
@@ -1172,6 +1244,7 @@ module top(
         .dotck_en(dotck_en),
         .VC(VC),
         .IO_ROM_SEL(IO_ROM_SEL),
+        .io_addr(io_addr), .io_read(io_read), .io_data(io_data), .io_override(io_override),
         // RTC clock seeding
         .rtc_nibbles(rtc_nibbles),
         .rtc_valid(rtc_valid),
@@ -1180,24 +1253,10 @@ module top(
         .spoof_88(GPIO[0])
     );
 
-    logic [15:0] DIN_SRAM;
-    logic [15:0] DOUT_SRAM;
-    logic SRAM_BUS_DIR;
-    generate
-        for (i = 0; i < 16; i++) begin: sram_d_gen
-            assign D_SRAM[i] = ~SRAM_BUS_DIR ? DOUT_SRAM[i] : 1'bZ;
-            assign DIN_SRAM[i] = D_SRAM[i];
-        end
-    endgenerate
-
     // (Removed the 128-deep LTRC dot-trace buffer — it did its job finding the
     //  BD tri-state bug and was too large to keep in the device.)
 
-    `ifdef SIMULATION
-        // In simulation, mem_board_2mb uses an internal RAM model in SDRAM_Controller_Flat.
-    `else
-        // On hardware, mem_board_2mb drives the external SRAM chip.
-    `endif
+    // SDRAM_Controller_Flat provides the internal RAM model in simulation.
         mem_board_2mb slot1(
             .RA(RA),
             .A16(A16),
@@ -1205,6 +1264,7 @@ module top(
             .A18(A18),
             .A19(A19),
             .A20(A20),
+            .A21(A21),
             .RAM_SEL(RAM_SEL),
             .clk_sys(clk_sys),
         .dotck_en(dotck_en),
@@ -1229,7 +1289,7 @@ module top(
             .A_SRAM(A_SRAM),
             .DIN_SRAM(DIN_SRAM),
             .DOUT_SRAM(DOUT_SRAM),
-            .SRAM_BUS_DIR(SRAM_BUS_DIR),
+            .SRAM_BUS_DIR(),
             ._RAS_SDRAM_out(_RAS_SRAM),
             ._CAS_SDRAM_out(_CAS_SRAM)
         );

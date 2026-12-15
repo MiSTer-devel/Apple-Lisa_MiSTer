@@ -27,6 +27,7 @@ module SDRAM_Controller_Flat(
     input logic A18,
     input logic A19,
     input logic A20,
+    input logic A21,
     input logic [15:0] MD,
     input logic R_W,
     input logic _CAS,
@@ -40,7 +41,7 @@ module SDRAM_Controller_Flat(
     output logic _WE_SRAM,
     output logic _UDS_SRAM,
     output logic _LDS_SRAM,
-    output logic [20:1] A_SRAM,
+    output logic [21:1] A_SRAM,
     input logic [15:0] DIN_SRAM,
     output logic [15:0] DOUT_SRAM,
     output logic SRAM_BUS_DIR
@@ -102,13 +103,24 @@ module SDRAM_Controller_Flat(
         //_even_more_delayed_RAS <= _delayed_RAS;
     end
 
-    // The full SRAM address is made up of A20-A17 from the CPU, plus the latched
+    // The full SRAM address is made up of A21-A17 from the CPU, plus the latched
     // row and column addresses. Not A16 because that's included in the row/column
     // addresses already (A16-A1).
-    wire [19:0] sram_word_addr = {A20, A19, A18, A17, row_addr, col_addr};
+`ifdef SIMULATION
+    wire [20:0] sram_word_addr = {A21, A20, A19, A18, A17, row_addr, col_addr};
+`else
+    // Forward the same buffered byte being sampled on each strobe.
+    wire [7:0] row_now = (!_RAS && _RAS_prev) ? A : row_addr;
+    wire [7:0] col_now = (!_CAS && _CAS_prev && !_RAS) ? A : col_addr;
+    wire [20:0] sram_word_addr = {A21, A20, A19, A18, A17, row_now, col_now};
+`endif
 
 `ifdef SIMULATION
-    logic [15:0] sim_ram[0:(1 << 20) - 1] = '{default:16'b0};
+    logic [15:0] sim_ram[0:(1 << 21) - 1];
+    // Keep zeroed startup without expanding a two-million-element literal.
+    initial begin
+        for (int i = 0; i < (1 << 21); i++) sim_ram[i] = 16'b0;
+    end
     logic [15:0] sim_ram_q;
 
     always_ff @(posedge clk) begin
@@ -133,7 +145,6 @@ module SDRAM_Controller_Flat(
     assign _WE_SRAM = 1'b1;
     assign _UDS_SRAM = 1'b1;
     assign _LDS_SRAM = 1'b1;
-    assign A_SRAM = 20'b0;
     assign DOUT_SRAM = 16'b0;
     assign SRAM_BUS_DIR = 1'b1;
 `else
@@ -145,7 +156,6 @@ module SDRAM_Controller_Flat(
     // But during reads, they should always be asserted (low) so that we always read both bytes; the CPU can ignore the unwanted byte
     assign _UDS_SRAM = _UDS & ~R_W;
     assign _LDS_SRAM = _LDS & ~R_W;
-    assign A_SRAM = sram_word_addr;
     assign DO = DIN_SRAM; // Data output from SRAM, renamed for use by the rest of the system
     assign DOUT_SRAM = MD; // Data to SRAM from controller
     assign SRAM_BUS_DIR = R_W; // Control the direction of the SRAM data bus
@@ -154,4 +164,6 @@ module SDRAM_Controller_Flat(
 `endif
 
 
+    // Also used by the board to match forced parity errors in simulation.
+    assign A_SRAM = sram_word_addr;
 endmodule

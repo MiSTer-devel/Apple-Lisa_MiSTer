@@ -32,7 +32,8 @@ module profile (
     input  wire [15:0] sd_buff_dout,    // Data from HPS to FPGA
     output wire [15:0] sd_buff_din,     // Data from FPGA to HPS
     input  wire        sd_buff_wr,      // Buffer write enable from HPS
-    input  wire        img_mounted,     // Disk image mounted
+    input  wire        img_mounted,     // Slot 0 change notification
+    input  wire        img_readonly,
     input  wire [63:0] img_size         // Mounted disk image size in bytes
 );
 
@@ -74,18 +75,18 @@ module profile (
     reg [7:0] commandBuffer[6];
     reg [2:0] cmd_idx;
     reg [23:0] block_num;
-    reg [31:0] byte_addr;
+    reg [33:0] byte_addr;
     reg [31:0] sec_A, sec_B, sec_C;
     reg [8:0]  block_offset;
     reg [10:0] block_end_offset;
 
     // Shift-and-add multiplication: block_num * 532
     always_comb begin
-        byte_addr = (block_num << 9) + (block_num << 4) + (block_num << 2);
-        sec_A = byte_addr >> 9;
-        sec_B = (byte_addr >> 9) + 32'd1;
-        sec_C = (byte_addr >> 9) + 32'd2;
-        block_offset = byte_addr & 9'h1FF;
+        byte_addr = {1'b0, block_num, 9'b0} + {6'b0, block_num, 4'b0} + {8'b0, block_num, 2'b0};
+        sec_A = {7'b0, byte_addr[33:9]};
+        sec_B = sec_A + 32'd1;
+        sec_C = sec_A + 32'd2;
+        block_offset = byte_addr[8:0];
         block_end_offset = {2'b00, byte_addr[8:0]} + 11'd531;
     end
 
@@ -148,7 +149,43 @@ module profile (
         8'h43, 8'h61, 8'h6D, 8'h65, 8'h6F, 8'h2F, 8'h41, 8'h70, 8'h68, 8'h69, 8'h64, 8'h20, 8'h30, 8'h30, 8'h30, 8'h31
     };
 
-    wire img_is_10mb_profile = (img_size == 64'd10350592);
+    // Main sends size before the slot notification (zero on eject). Both
+    // drives share that bus. Keep slot 0 geometry across Lisa resets.
+    reg mount_d = 0, read_only = 0;
+    wire media_change = img_mounted && !mount_d;
+    reg [23:0] block_count = 0;
+    reg [24:0] last_sector = 0;
+
+    // Divide by 532 once per mount, one quotient bit per clock. The upper
+    // ten bits seed the remainder. Reject overflow and incomplete blocks.
+    reg [4:0] div_left = 0;
+    reg [23:0] quotient;
+    reg [9:0] remainder;
+    wire [10:0] trial = {remainder, quotient[23]};
+    wire fits = trial >= 11'd532;
+    wire [10:0] next_rem = fits ? trial - 11'd532 : trial;
+    wire [23:0] next_count = {quotient[22:0], fits};
+    always_ff @(posedge clk) begin
+        mount_d <= img_mounted;
+        if (media_change) begin
+            block_count <= 0;
+            read_only <= img_readonly;
+            // Main clips the final sector of fixed-size files at EOF.
+            last_sector <= img_size[33:9] - (img_size[8:0] == 0 ? 25'd1 : 25'd0);
+            div_left <= (img_size[63:24] < 40'd532 && img_size != 0) ? 5'd24 : 0;
+            remainder <= img_size[33:24];
+            quotient <= img_size[23:0];
+        end else if (div_left != 0) begin
+            div_left <= div_left - 1'b1;
+            remainder <= next_rem[9:0];
+            quotient <= next_count;
+            // FFFFFE and FFFFFF are reserved for buffer and spare access.
+            if (div_left == 1 && next_rem == 0 && next_count <= 24'hFFFFFE)
+                block_count <= next_count;
+        end
+    end
+
+    wire img_is_10mb_profile = (block_count == 24'd19456);
 
     function automatic [7:0] spare_table_byte(input [5:0] index);
         begin
@@ -159,7 +196,9 @@ module profile (
                 6'd15: spare_table_byte = img_is_10mb_profile ? 8'h10 : spareTable[index];
                 6'd16: spare_table_byte = img_is_10mb_profile ? 8'h04 : spareTable[index];
                 6'd17: spare_table_byte = img_is_10mb_profile ? 8'h04 : spareTable[index];
-                6'd19: spare_table_byte = img_is_10mb_profile ? 8'h4C : spareTable[index];
+                6'd18: spare_table_byte = block_count[23:16];
+                6'd19: spare_table_byte = block_count[15:8];
+                6'd20: spare_table_byte = block_count[7:0];
                 default: spare_table_byte = spareTable[index];
             endcase
         end
@@ -173,6 +212,18 @@ module profile (
     // Cache hit lookup helper logic. Slots are fixed for the active ProFile block:
     // slot 0 = first host sector, slot 1 = second, slot 2 = optional third.
     wire need_C = (block_end_offset >= 11'd1024);
+    // A, B and optional C are consecutive, so checking the highest LBA
+    // covers the entire read/modify/write before any cache or HPS access.
+    wire [31:0] final_sector = need_C ? sec_C : sec_B;
+    wire invalid_block = is_spare_read ? (block_count == 0) :
+                         (block_num >= block_count || final_sector > {7'b0, last_sector});
+    wire protected_write = read_only && commandBuffer[0] != 0;
+    reg write_overrun;
+    wire failed = invalid_block || protected_write || write_overrun;
+    // ProFile Communication Protocol p. 4: unsuccessful (1.0), excessive
+    // write length (1.6), invalid block (3.6). No write-protect bit.
+    wire [7:0] status1 = {1'b0, write_overrun, 5'b0, failed};
+    wire [7:0] status3 = invalid_block ? 8'h40 : 8'h00;
     wire hit_A = cache_sec0_valid && (cache_sec0_tag == sec_A);
     wire hit_B = cache_sec1_valid && (cache_sec1_tag == sec_B);
     wire hit_C = !need_C || (cache_sec2_valid && (cache_sec2_tag == sec_C));
@@ -195,7 +246,8 @@ module profile (
                             (write_rel_addr < 11'd1024) ? 2'd1 : 2'd2;
     wire [9:0] pf_wr_word = cache_word(pf_wr_slot, write_rel_addr[8:0]);
     wire       pf_wr_lane = write_rel_addr[0];
-    wire       pf_wr_en   = (state == ST_WRITE_DATA_1) && _CMD && pstrb_falling;
+    wire       pf_wr_en   = (state == ST_WRITE_DATA_1) && _CMD && pstrb_falling &&
+                            !failed && data_idx < 532;
 
     // --- Single write port per lane (so the array maps to LUT-RAM, not ~16K
     //     registers). The HPS sector load (sd_buff_wr) and the ProFile byte
@@ -238,8 +290,10 @@ module profile (
     // Emulator FSM and Cache Logic
     always_ff @(posedge clk) begin
         hps_ack_d <= sd_ack;
-        if (reset || _PRES == 0) begin
+        // Never resume a pending cache fill or flush on replacement media.
+        if (reset || _PRES == 0 || media_change) begin
             state <= ST_RESET;
+            write_overrun <= 0;
             _BSY <= 1'b1;
             pd_oe <= 1'b0;
             sd_rd <= 1'b0;
@@ -270,7 +324,7 @@ module profile (
                     // The Lisa can assert _CMD while _PRES is still low during
                     // boot. A real ESProFile sees the line after reset releases;
                     // do the same instead of requiring a new falling edge.
-                    if (cmd_falling || _CMD == 1'b0) begin
+                    if (div_left == 0 && (cmd_falling || _CMD == 1'b0)) begin
                         state <= ST_HANDSHAKE_0;
                     end
                 end
@@ -314,7 +368,7 @@ module profile (
                     if (_CMD == 0) begin
                         // Command phase completed when Lisa pulls CMD low
                         state <= ST_CMD_DECODE;
-                    end else if (pstrb_falling) begin
+                    end else if (pstrb_falling && cmd_idx < 6) begin
                         commandBuffer[cmd_idx] <= pd_in;
                         cmd_idx <= cmd_idx + 1'b1;
                     end
@@ -322,9 +376,13 @@ module profile (
 
                 ST_CMD_DECODE: begin
                     block_num <= {commandBuffer[1], commandBuffer[2], commandBuffer[3]};
-                    is_spare_read <= (commandBuffer[1] == 8'hFF && commandBuffer[2] == 8'hFF && commandBuffer[3] == 8'hFF);
+                    is_spare_read <= commandBuffer[0] == 0 && {commandBuffer[1], commandBuffer[2], commandBuffer[3]} == 24'hFFFFFF;
+                    write_overrun <= 0;
                     
-                    if (commandBuffer[0] == 8'h00) begin
+                    if (cmd_idx < 4) begin
+                        // Never reuse address bytes from a previous command.
+                        state <= ST_BAD_CMD;
+                    end else if (commandBuffer[0] == 8'h00) begin
                         state <= ST_READ_CONFIRM_0;
                     end else if (commandBuffer[0] == 8'h01 || commandBuffer[0] == 8'h02 || commandBuffer[0] == 8'h03) begin
                         state <= ST_WRITE_CONFIRM_0;
@@ -372,7 +430,9 @@ module profile (
 
                 // Cache access state machine for Read
                 ST_READ_CACHE_A: begin
-                    if (hit_A) begin
+                    if (failed) begin
+                        state <= ST_READ_DATA_0;
+                    end else if (hit_A) begin
                         state <= ST_READ_CACHE_B;
                     end else begin
                         active_slot <= 2'd0;
@@ -428,14 +488,18 @@ module profile (
                     _BSY <= 1'b1; // Ready for data strobe
                     data_idx <= 0;
                     pd_oe <= 1'b1;
-                    pd_out <= 8'h00; // First status byte must be valid before BSY releases.
+                    pd_out <= status1; // Valid before BSY releases.
                     state <= ST_READ_DATA_1;
                 end
 
                 ST_READ_DATA_1: begin
                     // Status/Data multiplexing
-                    if (data_idx < 4) begin
-                        pd_out <= 8'h00; // Status bytes 0-3 are zero
+                    if (data_idx == 0) begin
+                        pd_out <= status1;
+                    end else if (data_idx == 2) begin
+                        pd_out <= status3;
+                    end else if (data_idx < 4 || failed || data_idx >= 536) begin
+                        pd_out <= 8'h00;
                     end else begin
                         if (is_spare_read) begin
                             pd_out <= ((data_idx - 4) < 48) ? spare_table_byte(spare_read_index) : 8'hFF;
@@ -452,7 +516,7 @@ module profile (
                     if (_CMD == 0) begin
                         // Lisa pulled CMD low to end the transfer
                         state <= ST_IDLE;
-                    end else if (pstrb_falling) begin
+                    end else if (pstrb_falling && data_idx < 536) begin
                         data_idx <= data_idx + 1'b1;
                         state <= ST_READ_DATA_1;
                     end
@@ -489,7 +553,9 @@ module profile (
 
                 // Cache access state machine for Write (Read-Modify-Write)
                 ST_WRITE_CACHE_A: begin
-                    if (hit_A) begin
+                    if (failed) begin
+                        state <= ST_WRITE_DATA_0;
+                    end else if (hit_A) begin
                         state <= ST_WRITE_CACHE_B;
                     end else begin
                         active_slot <= 2'd0;
@@ -546,8 +612,11 @@ module profile (
                 end
 
                 ST_WRITE_DATA_1: begin
-                    if (_CMD == 0) begin
-                        // Host pulled CMD low; finished receiving 532 bytes
+                    if (_CMD == 0 && failed) begin
+                        // Consume rejected transfers normally, then report
+                        // status without flushing any partially edited lines.
+                        state <= ST_WRITE_DONE_0;
+                    end else if (_CMD == 0) begin
                         // Mark cached sectors dirty
                         cache_sec0_dirty <= 1'b1;
                         cache_sec1_dirty <= 1'b1;
@@ -555,10 +624,14 @@ module profile (
 
                         state <= ST_WRITE_FLUSH_A;
                     end else if (pstrb_falling) begin
-                        // The received byte is written to the cache by the
-                        // dedicated single-write-port block (pf_wr_en); here we
-                        // only advance the byte index.
-                        data_idx <= data_idx + 1'b1;
+                        if (data_idx < 532) begin
+                            data_idx <= data_idx + 1'b1;
+                        end else begin
+                            write_overrun <= 1;
+                            cache_sec0_valid <= 0;
+                            cache_sec1_valid <= 0;
+                            cache_sec2_valid <= 0;
+                        end
                     end
                 end
 
@@ -598,7 +671,7 @@ module profile (
 
                 ST_WRITE_DONE_0: begin
                     pd_oe <= 1'b1;
-                    pd_out <= 8'h06; // Write completed OK
+                    pd_out <= 8'h06; // Host may now request write status.
                     _BSY <= 1'b0;
                     if (host_ack) begin
                         host_ack_seen <= 1'b1;
@@ -607,7 +680,7 @@ module profile (
                         if (host_ack_seen || host_ack_value) begin
                             host_ack_seen <= 1'b0;
                             data_idx <= 0;
-                            pd_out <= 8'h00;
+                            pd_out <= status1;
                             // Release BSY only after CMD. LOS clears the VIA
                             // interrupt after sending 0x55; releasing earlier
                             // loses the edge and leaves S200 waiting forever.
@@ -636,7 +709,7 @@ module profile (
                 // bytes. LOS treats the 0x06 itself as a hard-error status if
                 // this phase is skipped.
                 ST_WRITE_STATUS_0: begin
-                    pd_out <= 8'h00;
+                    pd_out <= data_idx == 2 ? status3 : 8'h00;
                     state <= ST_WRITE_STATUS_1;
                 end
 
