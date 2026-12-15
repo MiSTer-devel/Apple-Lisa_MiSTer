@@ -101,9 +101,7 @@ copies only. Guest boot and writes still need hardware testing.
 
 ### OSD options
 
-**Video** contains the display controls. **Advanced** contains firmware,
-XL memory and Sony drive options. Use **Apply & Reset** after changing ROM,
-RAM or drive selections.
+**Video** contains the display controls. **Advanced** contains firmware, XL memory, Sony drive and LisaDAC options. ROM, RAM, drive and LisaDAC changes take effect only at **Apply & Reset**, not at the Lisa's own power switch. Until then, **Changes pending** shows in the main menu and on the Advanced page.
 
 **Load CPU ROM** accepts a combined 16 KiB image in 68000 byte order.
 **Load I/O ROM** accepts a 4 KiB image. Select the target revision first,

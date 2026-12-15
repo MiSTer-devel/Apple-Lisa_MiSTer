@@ -9,6 +9,7 @@ module emu
 );
 
     reg twiggy = 0, cpu_3a = 0;
+    wire changes_pending;  // OSD settings that wait for Apply & Reset
     wire  [5:0] CONT_core;
 
     assign ADC_BUS  = 'Z;
@@ -127,7 +128,10 @@ module emu
         "D0P2OH,Sony Drive,400K,800K;",
         "P2-;",
         "P2OKL,LisaDAC,Off,Slot 1,Slot 2,Slot 3;",
+        "h3P2-;",
+        "h3P2-,Changes pending;",
         "-;",
+        "h3-,Changes pending;",
         "R0,Apply & Reset;",
         "v,0;",
         "V,v",`BUILD_DATE
@@ -166,8 +170,10 @@ module emu
 
         .buttons(buttons),
         .status(status),
-        // Mask bits 2..0: XL RAM active, H ROM selected, Twiggy selected.
-        .status_menumask({13'd0, status[7] && (^status[16:15]), !status[7], status[8]}),
+        // Mask bits 3..0: changes pending, XL RAM active, H ROM selected,
+        // Twiggy selected.
+        .status_menumask({12'd0, changes_pending, status[7] && (^status[16:15]),
+                          !status[7], status[8]}),
 
         .sd_lba(sd_lba),
         .sd_rd(sd_rd),
@@ -272,20 +278,31 @@ module emu
 
     // Apply ROM, drive and capacity changes only during reset, never mid-access. Preserve
     // saved O34 choices for H ROM and when the XL override is off.
-    logic [2:0] ram_size;
+    logic [2:0] ram_size, ram_size_osd;
     logic [1:0] lisadac_slot = 2'd0;
+    logic sony_800k = 1'b0;          // copy of what sony_drive samples at reset
+    wire  sony_800k_osd = status[17] && !status[8];
+    always_comb begin
+        case ({status[7], status[16:15]})
+            3'b101: ram_size_osd = 3'd4; // 3A, top 128 KiB absent
+            3'b110: ram_size_osd = 3'd5; // 3A, full 4 MiB
+            default: ram_size_osd = {1'b0, status[4:3]};
+        endcase
+    end
     always_ff @(posedge clk_sys) begin
         if (!n_reset) begin
             twiggy <= status[8];
             cpu_3a <= status[7];
             lisadac_slot <= status[21:20];
-            case ({status[7], status[16:15]})
-                3'b101: ram_size <= 3'd4; // 3A, top 128 KiB absent
-                3'b110: ram_size <= 3'd5; // 3A, full 4 MiB
-                default: ram_size <= {1'b0, status[4:3]};
-            endcase
+            ram_size <= ram_size_osd;
+            sony_800k <= sony_800k_osd;
         end
     end
+    // Lights "Changes pending" in the OSD until the next reset applies them.
+    assign changes_pending = (twiggy != status[8]) || (cpu_3a != status[7])
+                          || (lisadac_slot != status[21:20])
+                          || (ram_size != ram_size_osd)
+                          || (sony_800k != sony_800k_osd);
 
     // Video Output Mapping
     // CLK_VIDEO is the fast master; CE_PIXEL must strobe once per Lisa pixel
