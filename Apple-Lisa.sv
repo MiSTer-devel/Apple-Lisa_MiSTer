@@ -919,6 +919,7 @@ module emu
     wire [7:0] pd_top_out;
     wire [7:0] profile_pd_out;
     wire       profile_pd_oe;
+    wire       profile_present;
     wire [7:0] pd_to_lisa = profile_pd_oe ? profile_pd_out : pd_top_out;
     wire [7:0] pd_to_profile = !R_W_esprofile ? pd_top_out : pd_to_lisa;
 
@@ -948,7 +949,8 @@ module emu
         .sd_buff_wr(sd_buff_wr && sd_ack[0]),
         .img_mounted(img_mounted[0]),
         .img_readonly(img_readonly),
-        .img_size(img_size)
+        .img_size(img_size),
+        .present(profile_present)
     );
 
     // ---- Sony or lower Twiggy drive (slot 1) ------------------------------
@@ -1120,7 +1122,7 @@ module emu
         ._STRB_ESPROFILE(_STRB_esprofile),
         ._PRES_ESPROFILE(_PRES_esprofile),
         ._PARITY_ESPROFILE(_PARITY_esprofile),
-        .OCD_ESPROFILE(1'b0), // OCD is active low: internal ESProFile is present
+        .OCD_ESPROFILE(~profile_present), // Active low: open cable with no image
         .PD_ESPROFILE_in(pd_to_lisa),
         .PD_ESPROFILE_out(pd_top_out),
 

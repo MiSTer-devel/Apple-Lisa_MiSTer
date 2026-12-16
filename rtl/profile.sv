@@ -34,7 +34,8 @@ module profile (
     input  wire        sd_buff_wr,      // Buffer write enable from HPS
     input  wire        img_mounted,     // Slot 0 change notification
     input  wire        img_readonly,
-    input  wire [63:0] img_size         // Mounted disk image size in bytes
+    input  wire [63:0] img_size,        // Mounted disk image size in bytes
+    output wire        present          // A usable image is mounted
 );
 
     // Tri-state buffer control for parallel data bus
@@ -185,6 +186,8 @@ module profile (
         end
     end
 
+    // Drives OCD and gates the handshake: no image looks like no drive.
+    assign present = (block_count != 0);
     wire img_is_10mb_profile = (block_count == 24'd19456);
 
     function automatic [7:0] spare_table_byte(input [5:0] index);
@@ -324,7 +327,12 @@ module profile (
                     // The Lisa can assert _CMD while _PRES is still low during
                     // boot. A real ESProFile sees the line after reset releases;
                     // do the same instead of requiring a new falling edge.
-                    if (div_left == 0 && (cmd_falling || _CMD == 1'b0)) begin
+                    // With no usable image, stay silent like an unplugged
+                    // drive so the Lisa times out. Answering with failure
+                    // status makes Office System 1.0 stop with error 654
+                    // (hard error from the ProFile) on Twiggy-only boots.
+                    if (div_left == 0 && present &&
+                        (cmd_falling || _CMD == 1'b0)) begin
                         state <= ST_HANDSHAKE_0;
                     end
                 end
