@@ -58,9 +58,7 @@ It rejects empty files, partial blocks and counts above 16,777,214. The last
 512-byte host sector can be partial. Wait for disk activity to stop before
 changing images, as a swap cancels pending transfers.
 
-A 50,118,656-byte image contains 94,208 blocks. The stock Lisa Office System
-ProFile driver treats counts above 30,000 as a 5 MB drive. To use the full
-image, use a system with the [large-drive driver patch](https://github.com/alexthecat123/LisaSourceCompilation#readme).
+Blank 5, 10 and 15 MB images are in [blanks/ProFile-blanks.zip](blanks/ProFile-blanks.zip); see [blanks/README.md](blanks/README.md). The stock Lisa Office System ProFile driver treats counts above 30,000 blocks (about 16 MB) as a 5 MB drive. For larger images, use a system with the [large-drive driver patch](https://github.com/alexthecat123/LisaSourceCompilation#readme).
 
 ### Mounting a floppy disk (Sony 400K or experimental 800K)
 
