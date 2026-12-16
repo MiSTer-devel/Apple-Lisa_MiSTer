@@ -27,7 +27,11 @@ module sony_drive #(
     // DiskCopy 4.2 layout for a 400K (single-sided Sony) image:
     // 84-byte header, 409600 data bytes, then 9600 tag bytes.
     parameter [31:0] DC42_DATA_BASE = 32'd84,
-    parameter [31:0] DC42_TAG_BASE  = 32'd409684
+    parameter [31:0] DC42_TAG_BASE  = 32'd409684,
+    // Twiggy position. 0: lower drive, DR1 and MT1, boot choice 2 (Apple+2),
+    // also the Sony drive in A8 mode. 1: upper drive, DR0 and MT0, boot
+    // choice 1 (Apple+1), Twiggy only. Boot ROM TWIG1/TWIG2 = DRV1/DRV2.
+    parameter        UPPER = 0
 )(
     input  wire        clk_sys,
     input  wire        reset,          // active high
@@ -70,7 +74,9 @@ module sony_drive #(
     // register-select lines -- the #1 unknown vs the real 6504 firmware).
     //   read addr {CA2,CA1,CA0,SEL}; write addr = read[2:0]; write data = read[3].
     // ------------------------------------------------------------------
-    wire       sel   = twiggy ? (_DR0 && !_DR1) : (~_DR0 | ~_DR1);
+    wire       sel   = !twiggy ? !UPPER && (~_DR0 | ~_DR1) :
+                       UPPER   ? (!_DR0 && _DR1) : (_DR0 && !_DR1);
+    wire       motor = UPPER ? MT0 : MT1;
     wire [1:0] phmap;                              // from LFLP source (default 0)
     wire       lstrb_is_hds;                       // from LFLP source (default 0)
 
@@ -694,7 +700,7 @@ module sony_drive #(
     // The Lisa spins the drive whenever it is SELECTED (it does not use the Sony
     // MOTORON register; the firmware left it off on hardware). force_motor keeps
     // a live override for experiments.
-    wire active = (sel && (!twiggy || (MT1 && on_disk))) | force_motor;
+    wire active = (sel && (!twiggy || (motor && on_disk))) | force_motor;
 
     reg [8:0] bit_div;
     reg [3:0] cell_idx;
@@ -1184,8 +1190,9 @@ module sony_drive #(
 
 endmodule
 
-// Lower Twiggy (DR1). PH0 and HDS address the sense mux independently
-// of the flux output. The two heads move in opposite track order.
+// One Twiggy mechanism, upper or lower by the caller's select. PH0 and HDS
+// address the sense mux independently of the flux output. The two heads move
+// in opposite track order.
 // Interface reference: alexthecat123/ESFloppy, twiggyInterface.cpp.
 module twiggy_mechanism(
     input wire clk, reset, selected, side, inserted, protected_disk,

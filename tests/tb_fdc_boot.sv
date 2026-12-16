@@ -1,7 +1,9 @@
 // Stock 5 MHz clock enables. Model Rev H's shared RAM writes and observe
 // FDIR at the VIA input. No substitutes for the 6504, P6A or shift register.
+// Both Twiggy drives are present; the disk goes in the lower one unless
+// upper is set.
 module tb_fdc_boot(
-    input bit clk, reset, mount, bus, twiggy,
+    input bit clk, reset, mount, bus, twiggy, upper,
     input [9:0] addr,
     input [7:0] data,
     output dtack_n, pb4, ready, rd, wr,
@@ -13,7 +15,10 @@ module tb_fdc_boot(
     output [15:0] ma
 );
     wire [3:0] ph;
-    wire hds, dr0, dr1, mt0, mt1, wrd, wrq, rda, sns;
+    wire hds, dr0, dr1, mt0, mt1, wrd, wrq;
+    wire lo_rda, lo_sns, lo_rd, lo_wr, up_rda, up_sns, up_rd, up_wr;
+    wire [31:0] lo_lba, up_lba;
+    wire rda = lo_rda & up_rda, sns = lo_sns | up_sns;
     reg [1:0] dot = 0;
     reg [2:0] c = 0;
     always @(posedge clk) begin
@@ -29,14 +34,26 @@ module tb_fdc_boot(
         .PH(ph), .HDS(hds), ._DR0(dr0), ._DR1(dr1), .MT0(mt0), .MT1(mt1),
         .WRD(wrd), ._WRQ(wrq), .RDA(rda), .SNS(twiggy ? sns : rda));
 
+    wire [63:0] size = twiggy ? 64'd892928 : 64'd419284;
     sony_drive drive(
         .clk_sys(clk), .reset(reset), .twiggy(twiggy), .drive800k(1'b0),
         .PH(ph), .HDS(hds), ._DR0(dr0), ._DR1(dr1), .MT0(mt0), .MT1(mt1),
-        .WRD(wrd), ._WRQ(wrq), .rda_serial(rda), .sns(sns),
-        .img_mounted(mount), .img_size(twiggy ? 64'd892928 : 64'd419284),
-        .img_readonly(1'b0), .sd_rd(rd), .sd_wr(wr), .sd_ack(ack),
-        .sd_buff_wr(ack), .sd_buff_addr(idx), .sd_buff_dout(word_in), .sd_lba(lba));
+        .WRD(wrd), ._WRQ(wrq), .rda_serial(lo_rda), .sns(lo_sns),
+        .img_mounted(mount && !upper), .img_size(size),
+        .img_readonly(1'b0), .sd_rd(lo_rd), .sd_wr(lo_wr), .sd_ack(ack && !upper),
+        .sd_buff_wr(ack && !upper), .sd_buff_addr(idx), .sd_buff_dout(word_in), .sd_lba(lo_lba));
 
+    sony_drive #(.UPPER(1)) upper_drive(
+        .clk_sys(clk), .reset(reset), .twiggy(twiggy), .drive800k(1'b0),
+        .PH(ph), .HDS(hds), ._DR0(dr0), ._DR1(dr1), .MT0(mt0), .MT1(mt1),
+        .WRD(wrd), ._WRQ(wrq), .rda_serial(up_rda), .sns(up_sns),
+        .img_mounted(mount && upper), .img_size(size),
+        .img_readonly(1'b0), .sd_rd(up_rd), .sd_wr(up_wr), .sd_ack(ack && upper),
+        .sd_buff_wr(ack && upper), .sd_buff_addr(idx), .sd_buff_dout(word_in), .sd_lba(up_lba));
+
+    assign rd = lo_rd | up_rd;
+    assign wr = lo_wr | up_wr;
+    assign lba = upper ? up_lba : lo_lba;
     assign ram = {io.high_FDC_RAM.RAM_array[addr], io.low_FDC_RAM.RAM_array[addr]};
     assign pb4 = io.port_b_in_KBD_VIA[4];
     assign ready = io.DISK_DIAG_sync;

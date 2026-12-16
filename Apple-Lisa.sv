@@ -95,7 +95,8 @@ module emu
         "-;",
         "S0,IM*VHD,HDD;",
         "H0S1,IM*DC*DSK,Floppy (Sony);",
-        "h0S1,DC*IM*DSK,Floppy (Twiggy);",
+        "h0S2,DC*IM*DSK,Floppy 1 (Upper Twiggy);",
+        "h0S1,DC*IM*DSK,Floppy 2 (Lower Twiggy);",
         "-;",
         "D2O34,RAM Size,512KB,1MB,1.5MB,2MB;",
         "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
@@ -135,22 +136,22 @@ module emu
     wire [26:0] ioctl_addr;
     wire [15:0] ioctl_data;
 
-    // HPS SD/disk-image signals. Two virtual drives: slot 0 = ProFile hard
-    // disk, slot 1 = Sony or Twiggy floppy. hps_io makes the per-slot signals arrays /
+    // HPS SD/disk-image signals. Three virtual drives: slot 0 = ProFile hard
+    // disk, slot 1 = Sony or lower Twiggy, slot 2 = upper Twiggy. hps_io makes the per-slot signals arrays /
     // vectors of width VDNUM; the buff_addr/dout/wr bus is shared.
-    wire [31:0] sd_lba[2];
-    wire  [1:0] sd_rd;
-    wire  [1:0] sd_wr;
-    wire  [1:0] sd_ack;
+    wire [31:0] sd_lba[3];
+    wire  [2:0] sd_rd;
+    wire  [2:0] sd_wr;
+    wire  [2:0] sd_ack;
     wire  [7:0] sd_buff_addr;
     wire [15:0] sd_buff_dout;
-    wire [15:0] sd_buff_din[2];
+    wire [15:0] sd_buff_din[3];
     wire        sd_buff_wr;
-    wire  [1:0] img_mounted;
+    wire  [2:0] img_mounted;
     wire [63:0] img_size;
     wire        img_readonly;
 
-    hps_io #(.CONF_STR(CONF_STR), .VDNUM(2), .WIDE(1)) hps_io
+    hps_io #(.CONF_STR(CONF_STR), .VDNUM(3), .WIDE(1)) hps_io
     (
         .clk_sys(clk_sys),
         .HPS_BUS(HPS_BUS),
@@ -893,13 +894,17 @@ module emu
     wire       flp_HDS, flp_MT0, flp_MT1, flp_DR0n, flp_DR1n, flp_WRD, flp_WRQn, flp_PWM;
     wire       flp_rda, flp_sns;
     wire       flp_disk_present;
+    // Each drive idles RDA high and SNS low while deselected.
+    wire       lower_rda, lower_sns, upper_rda, upper_sns;
+    assign flp_rda = lower_rda & upper_rda;
+    assign flp_sns = lower_sns | upper_sns;
 
     sony_drive sony_i (
         .clk_sys(clk_sys),
         .reset(!n_reset),
 
         // drive-mechanism boundary (from top.sv ESFLOPPY outputs)
-        .twiggy(twiggy), .sns(flp_sns),
+        .twiggy(twiggy), .sns(lower_sns),
         .drive800k(status[17] && !status[8]),
         .PH(flp_PH),
         .HDS(flp_HDS),
@@ -909,7 +914,7 @@ module emu
         ._DR1(flp_DR1n),
         .WRD(flp_WRD),
         ._WRQ(flp_WRQn),
-        .rda_serial(flp_rda),
+        .rda_serial(lower_rda),
 
         // media / OSD
         .img_mounted(img_mounted[1]),
@@ -925,6 +930,38 @@ module emu
         .sd_buff_addr(sd_buff_addr),
         .sd_buff_dout(sd_buff_dout),
         .sd_buff_din(sd_buff_din[1]),
+        .sd_buff_wr(sd_buff_wr)
+    );
+
+    // ---- Upper Twiggy drive (slot 2, Apple+1) ------------------------------
+    // Twiggy mode only. Selected by DR0 and spun by MT0; it never answers in
+    // Sony mode, so the A8 configuration is unchanged.
+    wire upper_disk_present;
+    sony_drive #(.UPPER(1)) upper_i (
+        .clk_sys(clk_sys),
+        .reset(!n_reset),
+        .twiggy(twiggy), .sns(upper_sns),
+        .drive800k(1'b0),
+        .PH(flp_PH),
+        .HDS(flp_HDS),
+        .MT0(flp_MT0),
+        .MT1(flp_MT1),
+        ._DR0(flp_DR0n),
+        ._DR1(flp_DR1n),
+        .WRD(flp_WRD),
+        ._WRQ(flp_WRQn),
+        .rda_serial(upper_rda),
+        .img_mounted(img_mounted[2]),
+        .img_size(img_size),
+        .img_readonly(img_readonly),
+        .disk_present(upper_disk_present),
+        .sd_lba(sd_lba[2]),
+        .sd_rd(sd_rd[2]),
+        .sd_wr(sd_wr[2]),
+        .sd_ack(sd_ack[2]),
+        .sd_buff_addr(sd_buff_addr),
+        .sd_buff_dout(sd_buff_dout),
+        .sd_buff_din(sd_buff_din[2]),
         .sd_buff_wr(sd_buff_wr)
     );
 

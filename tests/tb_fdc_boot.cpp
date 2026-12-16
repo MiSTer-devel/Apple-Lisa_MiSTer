@@ -67,7 +67,9 @@ static void command(int arg, int opcode) {
 
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
+    if (argc > 1 && !strcmp(argv[1], "upper")) { dut.upper = 1; --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
+    if (dut.upper && !dut.twiggy) fail("the upper drive is Twiggy only");
     if (argc > 1 && dut.twiggy) {
         FILE *f = fopen(argv[1], "rb");
         if (!f || fread(image, 1, sizeof image, f) != sizeof image || fgetc(f) != EOF)
@@ -83,14 +85,15 @@ int main(int argc, char **argv) {
     dut.mount = 1;
     tick();
     dut.mount = 0;
-    // ROM 40 sets $27 when the lower disk has been clamped.
-    while (!dut.ready || (dut.twiggy && !peek(0x27))) step(10000);
+    // ROM 40 sets $27 when the lower disk has been clamped, $25 for the upper.
+    const int clamped = dut.upper ? 0x25 : 0x27;
+    while (!dut.ready || (dut.twiggy && !peek(clamped))) step(10000);
     printf("%u ready ROM %02x\n", cycles, peek(0x18));
     step(100000);
-    command(0x80, 0x86);
+    command(dut.upper ? 0x08 : 0x80, 0x86); // TWGBOOT: enable the boot drive
     command(0xff, 0x85);
     while (dut.pb4) tick();
-    put(2, 0x80); // DR1
+    put(2, dut.upper ? 0x00 : 0x80); // DRV1 upper, DRV2 lower
     for (int j = 3; j <= 6; ++j) put(j, 0); // side, sector, track, speed
     command(0, 0x81);
     while (!dut.pb4) {
@@ -105,5 +108,5 @@ int main(int argc, char **argv) {
         if (peek(0x1f4 + j) != image[(dut.twiggy ? 871508 : 409684) + j]) fail("tag mismatch");
     for (int j = 0; j < 512; ++j)
         if (peek(0x200 + j) != image[84 + j]) fail("data mismatch");
-    printf("PASS %u DR1 sector zero, FDIR/PB4, tags and data\n", cycles);
+    printf("PASS %u %s sector zero, FDIR/PB4, tags and data\n", cycles, dut.upper ? "upper DR0" : "DR1");
 }

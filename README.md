@@ -79,9 +79,7 @@ To save to a floppy from the desktop it must already be in Lisa Office System fo
 
 ### Mounting a Twiggy disk (experimental)
 
-Choose **Advanced → I/O ROM → 40 (Twiggy)** and **Apply & Reset**.
-Use **Floppy (Twiggy)** to mount a copy of a Lisa 1 disk in the lower drive
-(slot `S1`). The upper drive is empty. Return to **A8 (Sony)** for 3.5-inch disks.
+Choose **Advanced → I/O ROM → 40 (Twiggy)** and **Apply & Reset**. The Lisa 1 has two Twiggy drives, and the OSD lists them in the boot menu's order: **Floppy 1 (Upper Twiggy)** is slot `S2`, boot choice 1 (Apple‑1). **Floppy 2 (Lower Twiggy)** is slot `S1`, boot choice 2 (Apple‑2). The ProFile is choice 3. Each drive keeps its own disk, head position, write protection and pending writes, so you can boot from either one and copy between them. Return to **A8 (Sony)** for 3.5-inch disks. The upper drive is unused in that mode.
 
 Prefer a tagged Disk Copy 4.2 image (891,932 bytes, or 892,928 with archive
 padding). The core also recognizes 871,424-byte raw and 871,508-byte tagless
