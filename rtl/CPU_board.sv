@@ -102,9 +102,6 @@ module CPU_board(
     output wire [12:0] rom_addr,
     input wire rom_override,
     input wire [15:0] rom_data,
-`ifdef LISA_TV525
-    output wire tv_de, tv_line, tv_frame,
-`endif
     output logic VA_overflow, // Goes high during vertical blanking interval (for longer than _VSYNC)
     output logic _clr_vid_clk, // Goes low during horizontal active video (for shorter than _HSYNC)
     input logic [1:0] SPEED_SEL, // The speed selection switches
@@ -1357,33 +1354,6 @@ module CPU_board(
     // And then finally, we produce VID by XORing this video signal with INVID, allowing us to invert the video by setting INVID
     assign VID = vid_shift_out_ff ^ INVID;
 
-`ifdef LISA_TV525
-    // Qualify the actual shifter loads. The ROMs fetch spare words after
-    // the picture (45*364 or 38*431 words) before VA overflows.
-    wire picture_load = !vid_addr_clk && vid_addr_counter <
-                        (CPU_ROM_SEL ? 16'd16378 : 16'd16380);
-    reg [2:0] load_pipe = 0, first_pipe = 0;
-    reg [3:0] remaining = 0;
-    reg previous_de = 0;
-    assign tv_de = load_pipe[2] || remaining != 0;
-    assign tv_line = tv_de && !previous_de;
-    assign tv_frame = first_pipe[2];
-    always_ff @(posedge clk_sys) begin
-        if (!_RESET) begin
-            load_pipe <= 0;
-            first_pipe <= 0;
-            remaining <= 0;
-            previous_de <= 0;
-        end else if (dotck_en) begin
-            // Load -> vid_shift_out -> vid_shift_out_ff (VID).
-            load_pipe <= {load_pipe[1:0], picture_load};
-            first_pipe <= {first_pipe[1:0], picture_load && vid_addr_counter == 0};
-            previous_de <= tv_de;
-            if (load_pipe[2]) remaining <= 4'd15;
-            else if (remaining != 0) remaining <= remaining - 1'b1;
-        end
-    end
-`endif
 
     // Oh yeah, we also need to forward a few internal signals to the outside world
     assign VA10B = _BGACK ? VA[10] : 1'bz;

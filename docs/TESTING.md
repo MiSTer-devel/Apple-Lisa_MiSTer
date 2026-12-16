@@ -195,9 +195,6 @@ If A rejects the machine or requests activation, record the message and stop.
 - [ ] **3A + A8 + 800K** — boot MacWorks Plus from 400K and copy enough
       data to exceed 400K on a formatted 800K disk. Remount and verify the
       last file. Check that the 400K setting rejects the 800K image.
-- [ ] **TV525 only** — compare [H and 3A framing](../README.md#experimental-480i-crt-build),
-      OSD readability and sync during disk activity. Try higher CPU speeds
-      only after recording a 5 MHz result.
 
 ## 6. LisaDAC
 

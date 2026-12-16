@@ -179,9 +179,6 @@ module top(
         output wire speed_4x,
         output logic pixel_ce, // DOTCK-rate pixel clock-enable for the MiSTer video scaler (CE_PIXEL)
         output logic pixel_ce_raw, // same rate, kept running while the Lisa is off
-`ifdef LISA_TV525
-        output wire tv_de, tv_line, tv_frame,
-`endif
         output logic dbg_va,   // VA_overflow (high during vertical blanking)
         output logic dbg_clr   // _clr_vid_clk (marks horizontal active start)
     );
@@ -595,9 +592,6 @@ module top(
         ._NMI(_NMI),
 
         .VAL_LED(VAL_LED),
-`ifdef LISA_TV525
-        .tv_de(tv_de), .tv_line(tv_line), .tv_frame(tv_frame),
-`endif
         .INVID(~INVID),
         .E_pos_phase(E_pos_phase),
         .E_neg_phase(E_neg_phase),

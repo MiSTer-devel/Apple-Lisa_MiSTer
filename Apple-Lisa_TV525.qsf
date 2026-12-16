@@ -1,9 +1,0 @@
-# Optional direct 15 kHz CRT build. TV525 is a sibling checkout.
-source Apple-Lisa.qsf
-set_global_assignment -name TOP_LEVEL_ENTITY sys_top
-set_global_assignment -name VERILOG_MACRO "LISA_TV525=1"
-set_global_assignment -name VERILOG_FILE rtl/pll_tv.v
-set_global_assignment -name QIP_FILE ../TV525/tv525_adaptive.qip
-set_global_assignment -name SDC_FILE Lisa_TV525.sdc
-
-set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top
