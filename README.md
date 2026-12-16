@@ -20,9 +20,6 @@ the AM9512 FPU, the MMU, and the video state machine.
 
 ## Quick start
 
-Testing a new core? See the [hardware checklist and guest installation steps](docs/TESTING.md)
-for Office System, Pascal Workshop, XENIX and UniPlus+.
-
 1. Copy `Apple-Lisa.rbf` to `/media/fat/_Computer/` (or wherever you keep cores)
    on your MiSTer SD card.
 2. Put ProFile hard‑disk images under `/media/fat/games/Apple-Lisa/`.
@@ -80,12 +77,7 @@ tagged Disk Copy 4.2 for Lisa disks that depend on them.
 
 For MacWorks Plus, select **I/O ROM → A8**, **Sony Drive → 800K** and **Apply & Reset**. The bundled A8 supports both drive types. The experimental 800K drive accepts 400K disks as well as raw 800K images (819,200 bytes) and Disk Copy 4.2 images (819,284 bytes without tags or 838,484 with tags). Use writable copies for testing. Hardware verification is pending.
 
-To save to a floppy from the desktop it must already be in Lisa Office System
-format — **formatting/initializing a blank floppy in the core does not work yet**
-(see `FLOPPY_HANDOFF.md`). Mount an already‑formatted disk and drag documents
-onto it. As with the ProFile, let the drive settle after a save and power down
-cleanly with `F11`: a sector written immediately before an abrupt eject may not
-be flushed.
+To save to a floppy from the desktop it must already be in Lisa Office System format — **formatting/initializing a blank floppy in the core does not work yet**. Mount an already‑formatted disk and drag documents onto it. As with the ProFile, let the drive settle after a save and power down cleanly with `F11`: a sector written immediately before an abrupt eject may not be flushed.
 
 ### Mounting a Twiggy disk (experimental)
 
@@ -113,7 +105,7 @@ missing final byte if the host pads it.
 
 - **RAM Size** — 512 KB / 1 MB / 1.5 MB / 2 MB. **Note:** the Lisa needs at least
   1 MB for the Office System; 512 KB is only useful for the boot ROM diagnostics.
-- **XL RAM** (3A only) — experimental MacWorks expansion. Select **3A**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified. See the [upgrade roadmap](docs/ROADMAP.md) for the test plan and remaining work.
+- **XL RAM** (3A only) — experimental MacWorks expansion. Select **3A**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, 3×, or experimental 4× (~20 MHz).
   The higher speeds also increase the video refresh rate. If you see display
   artifacts or instability at 4×, switch back to 3×.
@@ -190,9 +182,6 @@ etc.)**; SDRAM; 1×/2×/3× CPU speeds; auto power‑on and `F11` soft power‑o
 
 Not yet working: **formatting / initializing a blank floppy** inside the core
 (mount an already‑formatted disk to read or write it).
-
-See `progress_quartus_handover.md`, `FLOPPY_HANDOFF.md`, and `todo.md` for the
-detailed engineering log and open items.
 
 ---
 
