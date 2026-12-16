@@ -103,4 +103,13 @@ dse*.qsf
 dse*.qpf
 *.dse
 /local
-HANDOFF.md
+
+# Agent and planning notes: local only, never committed, at any depth.
+AGENTS.md
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+HANDOFF*.md
+ROADMAP*.md
+TESTING.md
+RELEASE_TESTS.md

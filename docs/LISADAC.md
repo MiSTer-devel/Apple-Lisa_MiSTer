@@ -84,4 +84,4 @@ The driver's Prime routine, when called while a sound is still playing, returns 
 
 ## Verification
 
-`tests/tb_lisadac.sv` runs the real Z80 program on the T80 core through the card's slot interface: ROM discovery, upload with the Z80 held, buffer writes through the bus request, sample order and rate (224 CPUCK per sample), the volume latch, and one Lisa interrupt per pass at sample 185, cleared by IAK with VPA. The header gives the commands. Hardware tests under MacWorks Plus are still to do: see [TESTING.md](TESTING.md).
+`tests/tb_lisadac.sv` runs the real Z80 program on the T80 core through the card's slot interface: ROM discovery, upload with the Z80 held, buffer writes through the bus request, sample order and rate (224 CPUCK per sample), the volume latch, and one Lisa interrupt per pass at sample 185, cleared by IAK with VPA. The header gives the commands. Hardware tests under MacWorks Plus are still to do.
