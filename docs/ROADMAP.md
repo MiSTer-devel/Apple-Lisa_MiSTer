@@ -71,7 +71,8 @@ paired to preserve saved configurations. The upper Twiggy remains empty.
 The drive model follows the [ESFloppy interface](https://github.com/alexthecat123/ESFloppy/blob/main/ESFloppy/twiggyInterface.cpp)
 and [disk layout](https://github.com/alexthecat123/ESFloppy/blob/main/ESFloppy/diskLib.cpp).
 
-1. Check that Video shows Aspect Ratio, Scale and Monitor.
+1. Check the normal and TV525 menus. Confirm that Video shows Aspect Ratio
+   and Scale on the normal build and CRT Filter on TV525. Check Monitor on both.
 2. In Advanced, select H and 40. Confirm XL RAM and Sony Drive are disabled.
    Apply & Reset at 5 MHz. Only Floppy (Twiggy) should appear. Boot a copy
    of Office System I using the lower drive. Try guest eject and remount,
