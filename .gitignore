@@ -38,25 +38,21 @@ c5_pin_model_dump.txt
 *_netlist
 *.cdf
 
-# ---------------------------------------------------------------------------
-# Third-party reference material — NEVER COMMIT.
-# This repo is headed for a public MiSTer-Devel release, and none of this is
-# ours to redistribute.
-#
-# Apple's Lisa source (Computer History Museum, 2023) ships under the "Apple
-# Academic License Agreement" (non-commercial) — see
-# Lisa_Source/Apple Academic License Agreement.txt. Reference only.
+__MACOSX/
+.DS_Store
+
+
+# local-only software reference
 Lisa_Source/
 lisa-source.zip
-__MACOSX/
 
-# Bitsavers hardware docs (Apple copyright) and reverse-engineering refs
-# (refs/ holds lisaio, MacPlus_MiSTer, Apple-IIgs_MiSTer — other people's repos)
+
+# local-only hardware reference
 docs/schematics/
 refs/
 references/
 
-# Disk images and software archives (copyrighted; multi-hundred MB)
+# local-only software archives
 *.dc42
 *.dc4
 *.dsk
@@ -64,9 +60,9 @@ references/
 *.img
 *.zip
 !sys/**/*.zip
-!/media/ProFile/ProFile-blanks.zip
+!/blanks/ProFile-blanks.zip
 
-# Local simulator/build artifacts
+# simulator/build artifacts
 *.o
 work-obj*.cf
 /err
@@ -104,7 +100,7 @@ dse*.qpf
 *.dse
 /local
 
-# Agent and planning notes: local only, never committed, at any depth.
+# local-only
 AGENTS.md
 CLAUDE.md
 CLAUDE.local.md
