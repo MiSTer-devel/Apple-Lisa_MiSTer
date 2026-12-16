@@ -93,20 +93,21 @@ module emu
     localparam CONF_STR = {
         "Apple-Lisa;UART19200:9600:4800:2400:1200:300;",
         "-;",
-        "S0,IM*VHD,HDD;",
         "H0S1,IM*DC*DSK,Floppy (Sony);",
         "h0S2,DC*IM*DSK,Floppy 1 (Upper Twiggy);",
         "h0S1,DC*IM*DSK,Floppy 2 (Lower Twiggy);",
+        "S0,IM*VHD,HDD;",
         "-;",
         "D2O34,RAM Size,512KB,1MB,1.5MB,2MB;",
         "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
         "-;",
         "P1,Video;",
+        "P1ODE,Monitor,White,Green,Amber;",
+        "P1-;",
         "P1O9A,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
         "P1OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
-        "P1ODE,Monitor,Paper White,Green CRT,Amber CRT;",
         "P2,Advanced;",
-        "P2O7,CPU ROM,H,3A;",
+        "P2O7,CPU ROM,H (Lisa),3A (XL);",
         "P2F2,ROMBIN,Load CPU ROM;",
         "P2-;",
         "P2O8,I/O ROM,A8 (Sony),40 (Twiggy);",
@@ -607,7 +608,7 @@ module emu
                 vga_g_val = {gray[7:1], 1'b0} + {gray[7:2], 2'b00}; // approx gray * 0.75
                 vga_b_val = 8'h00;
             end
-            default: begin // Paper White
+            default: begin // White
                 vga_r_val = gray;
                 vga_g_val = gray;
                 vga_b_val = gray;

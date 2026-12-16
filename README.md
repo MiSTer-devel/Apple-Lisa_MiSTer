@@ -107,7 +107,7 @@ missing final byte if the host pads it.
   artifacts or instability at 4×, switch back to 3×.
 - **Aspect Ratio / Scale** — standard MiSTer scaler options. "Original" gives the Lisa's ~4:3 screen for 720×364, or square pixels for 608×431.
 - **CPU ROM / I/O ROM** — select ROM revisions. The 3A CPU ROM is the Macintosh XL Screen Kit's, and it switches the display to the kit's 608×431 square-pixel mode (for MacWorks XL/Plus); the H ROM gives the stock 720×364.
-- **Monitor** — paper‑white, green, or amber CRT emulation.
+- **Monitor** — white, green, or amber CRT emulation.
 - **LisaDAC** (Advanced) — fits a Neville & Steele LisaDAC sound card in an expansion slot, so Mac programs under MacWorks Plus can play sound. Choose **Slot 2**, use **Apply & Reset**, and install the card's **LisaDAC Startup** INIT in MacWorks Plus. See [LISADAC.md](docs/LISADAC.md). Hardware testing is pending.
 
 ### Experimental 480i CRT build
