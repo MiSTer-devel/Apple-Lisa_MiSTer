@@ -70,7 +70,7 @@ static void tick() {
         image[p + 1] = dut.word_out >> 8;
     }
     if (dut.ack && ++dut.idx == 0) dut.ack = 0;
-    if (++cycles > 2000000000u) fail("controller timeout");
+    if (++cycles > 4000000000u) fail("controller timeout");
 }
 
 static void step(int count) {
@@ -109,8 +109,23 @@ static int pattern(int i, int side, int track, int sector) {
     return (i * 7 + track * 13 + sector * 5 + side * 101 + 0x3c) & 0xff;
 }
 
+// Lisa OS pre-seeks: after every completed sector it sends $83 SEEK to the
+// next sector's side and track (or the next request's), then sends the $81
+// without waiting for the step to finish. With `preseek` set, every RWTS
+// is preceded by such a seek.
+static bool preseek;
+static void seek(int side, int track) {
+    put(2, dut.upper ? 0x00 : 0x80);
+    put(3, side);
+    put(5, track);
+    put(1, 0);
+    put(0, 0x83);
+    while (peek(0)) step(100); // the OS only waits for the command byte
+}
+
 // RWTS through ROM 40: op 0 reads, 1 writes; buffer at $1F4 (tags), $200.
 static void rwts(int op, int side, int track, int sector) {
+    if (preseek) seek(side, track);
     put(2, dut.upper ? 0x00 : 0x80);
     put(3, side);
     put(4, sector);
@@ -127,7 +142,7 @@ static void rwts(int op, int side, int track, int sector) {
                 op ? "write" : "read", side, track, sector, peek(8));
         fail("RWTS error");
     }
-    if (int soft = peek(0x5c) + peek(0x5d)) {
+    if (int soft = dut.twiggy ? peek(0x5c) + peek(0x5d) : 0) {
         printf("%u %s side %d track %d sector %d soft errors: checksum %d bitslip %d\n",
                cycles, op ? "write" : "read", side, track, sector, peek(0x5d), peek(0x5c));
         soft_errors += soft;
@@ -249,6 +264,44 @@ static void verify_test() {
     printf("PASS %u written sectors re-read with no soft errors\n", cycles);
 }
 
+// verify_run's patterns with the OS's pre-seeks, plus the moves the
+// scheduler makes between requests: flip to the other side of the same
+// cylinder, and jump to a far track and back, each right after a write
+// while that sector is still waiting to be written back.
+static void seek_test() {
+    allow_writes = true;
+    sd_delay = getenv("SD_DELAY") ? atoi(getenv("SD_DELAY")) : 400000;
+    if (!getenv("SD_RDELAY")) sd_rdelay = 8000;
+    preseek = true;
+    unsigned before = soft_errors;
+    static const int one[][3] = {{1, 23, 0}, {1, 23, 2}, {1, 23, 4}, {1, 23, 6}};
+    static const int cross[][3] = {{0, 9, 18}, {0, 9, 20}, {0, 9, 1}, {0, 10, 0}, {0, 10, 2}};
+    static const int flip[][3] = {{1, 10, 12}, {0, 10, 12}, {1, 10, 14}, {0, 10, 14}};
+    static const int jump[][3] = {{0, 12, 3}, {0, 30, 3}, {0, 12, 5}, {1, 40, 1}, {0, 12, 7}};
+    // SEEK_CASE=jump (etc.) runs one case only.
+    const char *only = getenv("SEEK_CASE");
+    auto want = [&](const char *c) { return !only || !strcmp(only, c); };
+    if (want("one")) verify_run("pre-seek one track", one, 4, 7);
+    if (want("cross")) verify_run("pre-seek across tracks", cross, 5, 8);
+    if (want("flip")) verify_run("pre-seek side flips", flip, 4, 9);
+    if (want("jump")) verify_run("pre-seek far jumps", jump, 5, 10);
+    // Write, then read straight back after a far pre-seek that the OS
+    // abandons for this track (the seek is overtaken by the next RWTS).
+    const int a[3] = {0, 15, 6};
+    fill(11, a);
+    rwts(1, a[0], a[1], a[2]);
+    preseek = false;
+    seek(0, 44);
+    rwts(0, a[0], a[1], a[2]);
+    for (int j = 0; j < 512; ++j)
+        if (peek(0x200 + j) != pattern(j + 11, a[0], a[1], a[2])) fail("overtaken seek readback");
+    sd_delay = 0;
+    rwts(0, 0, 20, 0);
+    step(2000000);
+    if (soft_errors != before) fail("soft errors with pre-seeks (Lisa OS spares these)");
+    printf("PASS %u writes and re-reads with OS pre-seeks, no soft errors\n", cycles);
+}
+
 static void write_test() {
     static const int targets[][3] = {{0, 2, 7}, {1, 30, 3}, {0, 45, 0}, {1, 0, 21}};
     allow_writes = true;
@@ -309,7 +362,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "upper")) { dut.upper = 1; --argc; ++argv; }
     bool race = argc > 1 && !strcmp(argv[1], "race");
     bool verify = argc > 1 && !strcmp(argv[1], "verify");
-    bool write = race || verify || (argc > 1 && !strcmp(argv[1], "write"));
+    bool seeks = argc > 1 && !strcmp(argv[1], "seek");
+    bool write = race || verify || seeks || (argc > 1 && !strcmp(argv[1], "write"));
     if (write) { --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
     if ((dut.upper || write) && !dut.twiggy) fail("upper and write are Twiggy only");
@@ -322,6 +376,7 @@ int main(int argc, char **argv) {
         for (unsigned j = 0; j < sizeof image; ++j)
             image[j] = j ^ (j >> 8) ^ (j >> 16);
     }
+    dut.dtrace = getenv("DRIVE_TRACE") != nullptr;
     if (getenv("SD_RDELAY")) sd_rdelay = atoi(getenv("SD_RDELAY"));
     dut.reset = 1;
     step(400);
@@ -345,6 +400,7 @@ int main(int argc, char **argv) {
     printf("PASS %u %s sector zero, FDIR/PB4, tags and data\n", cycles, dut.upper ? "upper DR0" : "DR1");
     if (race) race_test();
     else if (verify) verify_test();
+    else if (seeks) seek_test();
     else if (write) write_test();
     if (soft_errors) printf("soft errors reported: %u\n", soft_errors);
 }

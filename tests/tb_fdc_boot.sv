@@ -3,7 +3,7 @@
 // Both Twiggy drives are present; the disk goes in the lower one unless
 // upper is set.
 module tb_fdc_boot(
-    input bit clk, reset, mount, bus, twiggy, upper,
+    input bit clk, reset, mount, bus, twiggy, upper, dtrace,
     input [9:0] addr,
     input [7:0] data,
     output dtack_n, pb4, ready, rd, wr,
@@ -54,6 +54,32 @@ module tb_fdc_boot(
         .img_readonly(1'b0), .sd_rd(up_rd), .sd_wr(up_wr), .sd_ack(ack && upper),
         .sd_buff_wr(bwr && upper), .sd_buff_addr(idx), .sd_buff_dout(word_in),
         .sd_buff_din(up_din), .sd_lba(up_lba));
+
+    // DRIVE_TRACE=1: print the lower drive's head, side and loader state on
+    // every change.
+    reg [6:0] t_trk; reg t_side, t_hds, t_dirty, t_wrq; reg [6:0] t_lt; reg t_ls; reg [4:0] t_ld;
+    always @(posedge clk) if (dtrace) begin
+        t_trk <= drive.driveTrack; t_side <= drive.drive_side; t_hds <= hds;
+        t_lt <= drive.loaded_track; t_ls <= drive.loaded_side; t_ld <= 5'(drive.ld_state);
+        t_dirty <= |drive.wr_dirty; t_wrq <= wrq;
+        if (t_trk != drive.driveTrack || t_side != drive.drive_side || t_hds != hds ||
+            t_lt != drive.loaded_track || t_ls != drive.loaded_side ||
+            t_ld != 5'(drive.ld_state) || t_dirty != |drive.wr_dirty || t_wrq != wrq)
+            $display("TRACE trk %0d side %0d hds %0d loaded %0d/%0d ld %0d dirty %0d wrq %0d",
+                     drive.driveTrack, drive.drive_side, hds, drive.loaded_track,
+                     drive.loaded_side, drive.ld_state, |drive.wr_dirty, wrq);
+    end
+
+    // A phase jump of two steps is ambiguous; the mechanism ignores it.
+    reg [3:0] t_ph;
+    always @(posedge clk) if (dtrace) begin
+        t_ph <= ph;
+        if (t_ph != ph && drive.carriage.selected)
+            $display("PHASE %b -> %b pos %0d known %0d%s", t_ph, ph,
+                     drive.carriage.position, drive.carriage.known,
+                     (!drive.carriage.phase[2] && drive.carriage.known &&
+                      drive.carriage.delta == 2) ? " JUMP2" : "");
+    end
 
     assign rd = lo_rd | up_rd;
     assign wr = lo_wr | up_wr;
