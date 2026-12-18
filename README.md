@@ -87,6 +87,8 @@ Disk Copy images by size. Both store 851 sectors on side 0 followed by 851
 on side 1. Tagless images cannot preserve Lisa metadata. Use preformatted
 copies only. Guest boot and writes still need hardware testing.
 
+The core writes sectors and tags into Disk Copy images without updating the header checksums, so Disk Copy and other emulators may call a disk damaged after the Lisa has written to it. To repair it, run `python3 tools/dc42_checksum.py --fix image.dc42`. Run it without `--fix` to only check the image. This applies to Sony disks too.
+
 ### OSD options
 
 **Video** contains the display controls. **Advanced** contains firmware, XL memory, Sony drive and LisaDAC options. ROM, RAM, drive and LisaDAC changes take effect only at **Apply & Reset**, not at the Lisa's own power switch. Until then, **Changes pending** shows in the main menu and on the Advanced page.
