@@ -22,12 +22,16 @@ static int peek(int address) {
 
 static unsigned writes;
 static bool allow_writes;
+// Clocks before the bench acks a block write. The HPS takes far longer
+// than one clock, which leaves a window where a writeback is still running.
+// Reads stay fast: every head step reloads a whole track.
+static unsigned sd_delay;
 
 // Serve hps_io block requests: a read streams a block in through
 // sd_buff_dout, a write reads sd_buff_din back one address per clock.
 static void tick() {
     static bool prev_req, writing;
-    static unsigned base;
+    static unsigned base, wait;
     bool req = dut.rd || dut.wr;
     if (req && !prev_req) {
         if (dut.rd && dut.wr) fail("read and write together");
@@ -36,6 +40,10 @@ static void tick() {
         base = dut.lba * 512;
         writing = dut.wr;
         writes += writing;
+        wait = (writing ? sd_delay : 0) + 1;
+        if (getenv("SD_LOG")) printf("%u SD %s lba %u\n", cycles, writing ? "wr" : "rd", (unsigned)dut.lba);
+    }
+    if (wait && !--wait) {
         dut.ack = 1;
         dut.idx = 0;
     }
@@ -126,6 +134,60 @@ static void locate(int side, int track, int sector) {
     }
 }
 
+// Load the RWTS buffer with a sector's pattern; salt tells rewrites apart.
+static void fill(int salt, const int *s) {
+    for (int j = 0; j < 12; ++j) put(0x1f4 + j, pattern(j + 600 + salt, s[0], s[1], s[2]));
+    for (int j = 0; j < 512; ++j) put(0x200 + j, pattern(j + salt, s[0], s[1], s[2]));
+}
+
+static void expect(int salt, const int *s, const char *what) {
+    int k = twig_index(s[0], s[1], s[2]);
+    for (int j = 0; j < 512; ++j)
+        if (image[84 + 512 * k + j] != pattern(j + salt, s[0], s[1], s[2])) {
+            fprintf(stderr, "%s: side %d track %d sector %d data byte %d\n",
+                    what, s[0], s[1], s[2], j);
+            fail("write during writeback lost");
+        }
+    for (int j = 0; j < 12; ++j)
+        if (image[871508 + 12 * k + j] != pattern(j + 600 + salt, s[0], s[1], s[2])) {
+            fprintf(stderr, "%s: side %d track %d sector %d tag byte %d\n",
+                    what, s[0], s[1], s[2], j);
+            fail("write during writeback lost");
+        }
+    rwts(0, s[0], s[1], s[2]);
+    for (int j = 0; j < 512; ++j)
+        if (peek(0x200 + j) != pattern(j + salt, s[0], s[1], s[2])) fail("readback data");
+}
+
+// The drive starts writing a dirty sector back ~10 ms after the last write
+// burst. With a slow SD side (the HPS), the guest can write again while that
+// writeback is still running: a rewrite of the same sector, or another
+// sector on the same track. Both must reach the image.
+static void race_test() {
+    const int a[3] = {1, 6, 2}, b[3] = {1, 6, 14};
+    allow_writes = true;
+    rwts(0, a[0], a[1], a[2]);
+    // Slow enough that one writeback (three block writes) spans more than
+    // a revolution, so the next write is sure to land inside it.
+    sd_delay = getenv("SD_DELAY") ? atoi(getenv("SD_DELAY")) : 15000000;
+    fill(0, a);
+    rwts(1, a[0], a[1], a[2]);
+    printf("%u wrote side 1 track 6 sector 2\n", cycles);
+    fill(1, a);
+    step(900000); // past the settle time: the writeback of A starts
+    rwts(1, a[0], a[1], a[2]);
+    printf("%u rewrote it during its writeback\n", cycles);
+    fill(0, b);
+    rwts(1, b[0], b[1], b[2]);
+    printf("%u wrote side 1 track 6 sector 14\n", cycles);
+    sd_delay = 0;
+    rwts(0, 0, 20, 0);
+    step(2000000);
+    expect(1, a, "rewrite during writeback");
+    expect(0, b, "second sector during writeback");
+    printf("PASS %u writes during a slow writeback reach the image\n", cycles);
+}
+
 static void write_test() {
     static const int targets[][3] = {{0, 2, 7}, {1, 30, 3}, {0, 45, 0}, {1, 0, 21}};
     allow_writes = true;
@@ -163,6 +225,7 @@ static void write_test() {
             if (peek(0x200 + j) != pattern(j, t[0], t[1], t[2])) fail("readback data");
     }
     printf("PASS %u firmware writes reach the image and read back\n", cycles);
+    race_test();
 
     // Lisa OS writes its last metadata and ejects at once. The pending sector
     // must reach the image even though no other track is read first.
@@ -183,7 +246,8 @@ static void write_test() {
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     if (argc > 1 && !strcmp(argv[1], "upper")) { dut.upper = 1; --argc; ++argv; }
-    bool write = argc > 1 && !strcmp(argv[1], "write");
+    bool race = argc > 1 && !strcmp(argv[1], "race");
+    bool write = race || (argc > 1 && !strcmp(argv[1], "write"));
     if (write) { --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
     if ((dut.upper || write) && !dut.twiggy) fail("upper and write are Twiggy only");
@@ -216,5 +280,6 @@ int main(int argc, char **argv) {
     for (int j = 0; j < 512; ++j)
         if (peek(0x200 + j) != image[84 + j]) fail("data mismatch");
     printf("PASS %u %s sector zero, FDIR/PB4, tags and data\n", cycles, dut.upper ? "upper DR0" : "DR1");
-    if (write) write_test();
+    if (race) race_test();
+    else if (write) write_test();
 }

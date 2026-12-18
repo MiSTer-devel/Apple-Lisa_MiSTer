@@ -862,7 +862,13 @@ module sony_drive #(
         ? (tag_wbase + {6'd0, wr_sector, 2'b00} + {7'd0, wr_sector, 1'b0} + {9'd0, wr_bytecnt[3:1]})
         : ({wr_sector, 8'd0} + {4'd0, wr_doff[8:1]});
     wire       wr_bsel   = wr_istag ? wr_bytecnt[0] : wr_doff[0];
-    wire       wr_buffer_ready = disk_present && !wprot && ld_state == LD_IDLE &&
+    // A writeback only reads the track buffer, so the guest may keep writing
+    // while one runs: the HPS takes milliseconds per block, and a write
+    // dropped here would read back fine until the track is reloaded.
+    wire       fb_busy = ld_state == FB_SECTOR || ld_state >= FB_SETUP;
+    wire       ld_filling = ld_state != LD_IDLE && !fb_busy;
+    reg        fb_redirty = 1'b0;     // flushing sector rewritten meanwhile
+    wire       wr_buffer_ready = disk_present && !wprot && !ld_filling &&
                                  (!twiggy || (sel && on_disk)) && cache_hit && wr_sector < spt;
 
     always @(posedge clk_sys) begin
@@ -870,7 +876,10 @@ module sony_drive #(
         wrq_d <= _WRQ;
         wr_byte_stb <= 1'b0;
         wrw_we      <= 1'b0;
-        if (fb_clr_stb) wr_dirty[fb_clr_sec] <= 1'b0;
+        // Keep the sector dirty if the guest rewrote it after the flush
+        // copied it, so the newer data goes out on the next pass.
+        if (fb_clr_stb && !fb_redirty) wr_dirty[fb_clr_sec] <= 1'b0;
+        if (fb_clr_stb) fb_redirty <= 1'b0;
         if (wr_active)       wr_settle <= 20'd815000;      // ~10ms @81.5MHz
         else if (|wr_settle) wr_settle <= wr_settle - 20'd1;
 
@@ -1011,6 +1020,7 @@ module sony_drive #(
                     if (wr_bytecnt == 10'd523 && wr_buffer_ready) begin
                         wr_commits <= wr_commits + 8'd1;
                         wr_dirty[wr_sector] <= 1'b1;
+                        if (fb_busy && wr_sector == fb_sector) fb_redirty <= 1'b1;
                     end
                 end
             end
@@ -1019,6 +1029,7 @@ module sony_drive #(
 
         if (reset || mount_event) begin
             wr_dirty <= 0;
+            fb_redirty <= 1'b0;
             wr_settle <= 20'd0;
             wrw_we <= 1'b0;
             wr_byte_stb <= 1'b0;
