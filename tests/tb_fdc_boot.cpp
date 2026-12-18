@@ -26,6 +26,13 @@ static bool allow_writes;
 // than one clock, which leaves a window where a writeback is still running.
 // Reads stay fast: every head step reloads a whole track.
 static unsigned sd_delay;
+// Clocks before a block read is acked (SD_RDELAY). The HPS takes tens of
+// microseconds per block, so a track load is not instant on hardware.
+static unsigned sd_rdelay;
+// Soft errors ROM 40 reports per RWTS: Lisa OS adds the checksum error count
+// ($5D) and the ending-data bitslip count ($5C) and spares the block when the
+// sum is nonzero on the re-read after a write.
+static unsigned soft_errors;
 
 // Serve hps_io block requests: a read streams a block in through
 // sd_buff_dout, a write reads sd_buff_din back one address per clock.
@@ -40,7 +47,7 @@ static void tick() {
         base = dut.lba * 512;
         writing = dut.wr;
         writes += writing;
-        wait = (writing ? sd_delay : 0) + 1;
+        wait = (writing ? sd_delay : sd_rdelay) + 1;
         if (getenv("SD_LOG")) printf("%u SD %s lba %u\n", cycles, writing ? "wr" : "rd", (unsigned)dut.lba);
     }
     if (wait && !--wait) {
@@ -120,6 +127,11 @@ static void rwts(int op, int side, int track, int sector) {
                 op ? "write" : "read", side, track, sector, peek(8));
         fail("RWTS error");
     }
+    if (int soft = peek(0x5c) + peek(0x5d)) {
+        printf("%u %s side %d track %d sector %d soft errors: checksum %d bitslip %d\n",
+               cycles, op ? "write" : "read", side, track, sector, peek(0x5d), peek(0x5c));
+        soft_errors += soft;
+    }
     command(0xcc, 0x85);
     while (dut.pb4) tick();
 }
@@ -188,6 +200,55 @@ static void race_test() {
     printf("PASS %u writes during a slow writeback reach the image\n", cycles);
 }
 
+// What Lisa OS does for a multi-block write with verify: write the blocks
+// one RWTS at a time in 2:1 interleave order, then re-read every one at
+// once. Any soft error on the re-read makes the OS spare the block.
+static void verify_run(const char *what, const int (*s)[3], int n, int salt) {
+    for (int i = 0; i < n; ++i) {
+        fill(salt, s[i]);
+        rwts(1, s[i][0], s[i][1], s[i][2]);
+    }
+    for (int i = 0; i < n; ++i) {
+        rwts(0, s[i][0], s[i][1], s[i][2]);
+        for (int j = 0; j < 12; ++j)
+            if (peek(0x1f4 + j) != pattern(j + 600 + salt, s[i][0], s[i][1], s[i][2])) {
+                fprintf(stderr, "%s: side %d track %d sector %d\n", what, s[i][0], s[i][1], s[i][2]);
+                fail("verify tag");
+            }
+        for (int j = 0; j < 512; ++j)
+            if (peek(0x200 + j) != pattern(j + salt, s[i][0], s[i][1], s[i][2])) {
+                fprintf(stderr, "%s: side %d track %d sector %d\n", what, s[i][0], s[i][1], s[i][2]);
+                fail("verify data");
+            }
+    }
+    printf("%u %s: %d sectors written and re-read, soft errors so far %u\n",
+           cycles, what, n, soft_errors);
+}
+
+static void verify_test() {
+    allow_writes = true;
+    sd_delay = getenv("SD_DELAY") ? atoi(getenv("SD_DELAY")) : 15000000;
+    // The spare track (side 1 track 23) and a run inside one track.
+    static const int one[][3] = {{1, 23, 0}, {1, 23, 2}, {1, 23, 4}, {1, 23, 6},
+                                 {1, 23, 8}, {1, 23, 10}, {1, 23, 12}, {1, 23, 14}};
+    // A run that crosses from track 9 to track 10 (21 sectors each).
+    static const int cross[][3] = {{0, 9, 16}, {0, 9, 18}, {0, 9, 20}, {0, 9, 1},
+                                   {0, 10, 0}, {0, 10, 2}, {0, 10, 4}, {0, 10, 6}};
+    // Header block then the next one, written again straight away.
+    static const int again[][3] = {{1, 10, 12}, {1, 10, 14}, {1, 10, 12}};
+    unsigned before = soft_errors;
+    rwts(0, 1, 23, 0);
+    verify_run("one track", one, 8, 3);
+    verify_run("one track again", one, 8, 4);
+    verify_run("across tracks", cross, 8, 5);
+    verify_run("rewrite", again, 3, 6);
+    sd_delay = 0;
+    rwts(0, 0, 20, 0);
+    step(2000000);
+    if (soft_errors != before) fail("soft errors on re-read after write (Lisa OS spares these)");
+    printf("PASS %u written sectors re-read with no soft errors\n", cycles);
+}
+
 static void write_test() {
     static const int targets[][3] = {{0, 2, 7}, {1, 30, 3}, {0, 45, 0}, {1, 0, 21}};
     allow_writes = true;
@@ -247,7 +308,8 @@ int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     if (argc > 1 && !strcmp(argv[1], "upper")) { dut.upper = 1; --argc; ++argv; }
     bool race = argc > 1 && !strcmp(argv[1], "race");
-    bool write = race || (argc > 1 && !strcmp(argv[1], "write"));
+    bool verify = argc > 1 && !strcmp(argv[1], "verify");
+    bool write = race || verify || (argc > 1 && !strcmp(argv[1], "write"));
     if (write) { --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
     if ((dut.upper || write) && !dut.twiggy) fail("upper and write are Twiggy only");
@@ -260,6 +322,7 @@ int main(int argc, char **argv) {
         for (unsigned j = 0; j < sizeof image; ++j)
             image[j] = j ^ (j >> 8) ^ (j >> 16);
     }
+    if (getenv("SD_RDELAY")) sd_rdelay = atoi(getenv("SD_RDELAY"));
     dut.reset = 1;
     step(400);
     dut.reset = 0;
@@ -281,5 +344,7 @@ int main(int argc, char **argv) {
         if (peek(0x200 + j) != image[84 + j]) fail("data mismatch");
     printf("PASS %u %s sector zero, FDIR/PB4, tags and data\n", cycles, dut.upper ? "upper DR0" : "DR1");
     if (race) race_test();
+    else if (verify) verify_test();
     else if (write) write_test();
+    if (soft_errors) printf("soft errors reported: %u\n", soft_errors);
 }

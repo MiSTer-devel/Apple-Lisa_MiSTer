@@ -1,8 +1,8 @@
 #!/bin/bash
-# From repository root: bash tests/fdc_boot.sh [upper] [write | race] [path/to/t001.dc42 | sony]
+# From repository root: bash tests/fdc_boot.sh [upper] [write | race | verify] [path/to/t001.dc42 | sony]
 # No argument uses synthetic Twiggy sectors. Optional image is read-only.
 set -eu
-mode=(); while [[ $# -gt 0 && ($1 == upper || $1 == write || $1 == race) ]]; do mode+=("$1"); shift; done
+mode=(); while [[ $# -gt 0 && ($1 == upper || $1 == write || $1 == race || $1 == verify) ]]; do mode+=("$1"); shift; done
 if [[ $# -gt 0 && $1 != sony ]]; then set -- "$(realpath "$1")"; fi
 mkdir -p local
 cd rtl
