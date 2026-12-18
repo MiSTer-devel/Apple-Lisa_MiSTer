@@ -21,7 +21,7 @@ module tb_twiggy;
     reg [7:0] image [0:892927];
     integer reads = 0, writes = 0, block_base, i;
     sony_drive dut (
-        .clk_sys(clk), .reset(reset), .twiggy(1'b1), .sns(sns), .drive800k(1'b0), .PH(ph), .HDS(hds),
+        .clk_sys(clk), .reset(reset), .twiggy(1'b1), .eject_button(1'b0), .sns(sns), .drive800k(1'b0), .PH(ph), .HDS(hds),
         .MT0(1'b0), .MT1(1'b1), ._DR0(lower), ._DR1(!lower),
         .WRD(1'b0), ._WRQ(1'b1), .rda_serial(rda),
         .img_mounted(mount), .img_size(size), .img_readonly(readonly),

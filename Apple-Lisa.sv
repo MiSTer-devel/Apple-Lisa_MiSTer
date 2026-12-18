@@ -115,6 +115,8 @@ module emu
         "P2-;",
         "D1P2OFG,XL RAM,Off,3.875MB,4MB;",
         "D0P2OH,Sony Drive,400K,800K;",
+        "h0P2TM,Eject Twiggy 1 (F1);",
+        "h0P2TN,Eject Twiggy 2 (F2);",
         "P2-;",
         "P2OKL,LisaDAC,Off,Slot 1,Slot 2,Slot 3;",
         "h3P2-;",
@@ -905,7 +907,7 @@ module emu
         .reset(!n_reset),
 
         // drive-mechanism boundary (from top.sv ESFLOPPY outputs)
-        .twiggy(twiggy), .sns(lower_sns),
+        .twiggy(twiggy), .sns(lower_sns), .eject_button(eject_lower),
         .drive800k(status[17] && !status[8]),
         .PH(flp_PH),
         .HDS(flp_HDS),
@@ -941,7 +943,7 @@ module emu
     sony_drive #(.UPPER(1)) upper_i (
         .clk_sys(clk_sys),
         .reset(!n_reset),
-        .twiggy(twiggy), .sns(upper_sns),
+        .twiggy(twiggy), .sns(upper_sns), .eject_button(eject_upper),
         .drive800k(1'b0),
         .PH(flp_PH),
         .HDS(flp_HDS),
@@ -1014,6 +1016,17 @@ module emu
         if (pwr_pulse != 0) pwr_pulse <= pwr_pulse - 20'd1;
     end
     wire lisa_pwrsw_n = (pwr_pulse == 20'd0);               // active-low press
+
+    // Twiggy eject buttons: F1 or the OSD presses Twiggy 1's (upper drive),
+    // F2 Twiggy 2's (lower). Like the real button, a press only asks; the
+    // controller and the OS decide whether to eject. The drive latches it.
+    wire f1_evt = ps2_evt && !ps2_key[8] && ps2_key[7:0] == 8'h05;
+    wire f2_evt = ps2_evt && !ps2_key[8] && ps2_key[7:0] == 8'h06;
+    reg  eject_upper = 1'b0, eject_lower = 1'b0;
+    always @(posedge clk_sys) begin
+        eject_upper <= (f1_evt && ps2_key[9]) || status[22];
+        eject_lower <= (f2_evt && ps2_key[9]) || status[23];
+    end
 
     // Instantiate Apple Lisa Motherboard core (top)
     top core (

@@ -31,7 +31,7 @@ module tb_twiggy_dual;
     integer reads [2], writes [2];
 
     sony_drive lower_i (
-        .clk_sys(clk), .reset(reset), .twiggy(twiggy), .sns(lo_sns), .drive800k(1'b0),
+        .clk_sys(clk), .reset(reset), .twiggy(twiggy), .eject_button(1'b0), .sns(lo_sns), .drive800k(1'b0),
         .PH(ph), .HDS(hds), .MT0(mt0), .MT1(mt1), ._DR0(dr0n), ._DR1(dr1n),
         .WRD(1'b0), ._WRQ(1'b1), .rda_serial(lo_rda),
         .img_mounted(mount[0]), .img_size(size), .img_readonly(readonly),
@@ -40,7 +40,7 @@ module tb_twiggy_dual;
         .sd_buff_din(data_in[0]), .sd_buff_wr(buff_wr)
     );
     sony_drive #(.UPPER(1)) upper_i (
-        .clk_sys(clk), .reset(reset), .twiggy(twiggy), .sns(up_sns), .drive800k(1'b0),
+        .clk_sys(clk), .reset(reset), .twiggy(twiggy), .eject_button(1'b0), .sns(up_sns), .drive800k(1'b0),
         .PH(ph), .HDS(hds), .MT0(mt0), .MT1(mt1), ._DR0(dr0n), ._DR1(dr1n),
         .WRD(1'b0), ._WRQ(1'b1), .rda_serial(up_rda),
         .img_mounted(mount[1]), .img_size(size), .img_readonly(readonly),

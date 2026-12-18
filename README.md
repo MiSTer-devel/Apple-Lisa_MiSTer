@@ -81,6 +81,8 @@ To save to a floppy from the desktop it must already be in Lisa Office System fo
 
 Choose **Advanced → I/O ROM → 40 (Twiggy)** and **Apply & Reset**. The Lisa 1 has two Twiggy drives, and the OSD lists them in the boot menu's order: **Floppy (Twiggy 1)** is the upper drive, slot `S2`, boot choice 1 (Apple‑1). **Floppy (Twiggy 2)** is the lower drive, slot `S1`, boot choice 2 (Apple‑2). The ProFile is choice 3. Each drive keeps its own disk, head position, write protection and pending writes, so you can boot from either one and copy between them. Return to **A8 (Sony)** for 3.5-inch disks. Twiggy 1 is unused in that mode.
 
+Each Twiggy drive has an eject button: press `F1` for Twiggy 1 or `F2` for Twiggy 2, or use **Advanced → Eject Twiggy 1 / Eject Twiggy 2**. As on a real Lisa, the button only asks. Lisa OS ejects the disk once it has finished with it, and the floppy controller ejects it by itself when no software has the drive enabled.
+
 Prefer a tagged Disk Copy 4.2 image (891,932 bytes, or 892,928 with archive
 padding). The core also recognizes 871,424-byte raw and 871,508-byte tagless
 Disk Copy images by size. Both store 851 sectors on side 0 followed by 851
@@ -138,7 +140,7 @@ and have not been verified on hardware.
 - The host **Alt** key maps to the Lisa **Apple/⌘** key.
 - **Caps Lock** lights the Caps Lock LED on your USB keyboard when it's engaged
   on the Lisa.
-- `F11` = power button (see above). `F12` = MiSTer OSD.
+- `F1` / `F2` = Twiggy 1 / Twiggy 2 eject button (Twiggy mode). `F11` = power button (see above). `F12` = MiSTer OSD.
 
 ### Serial ports & terminal software
 

@@ -50,6 +50,7 @@ module sony_drive #(
     // ---- Media / OSD ----
     input  wire        twiggy,
     output wire        sns,
+    input  wire        eject_button,   // Twiggy front-panel eject button (high = pressed)
     input  wire        drive800k,      // mechanism option sampled during reset
     input  wire        img_mounted,    // slot-1 mount pulse
     input  wire [63:0] img_size,
@@ -103,7 +104,7 @@ module sony_drive #(
     wire twig_eject, on_disk, twig_timing;
     twiggy_mechanism carriage(
         .clk(clk_sys), .reset(reset || !twiggy), .selected(sel), .ph(PH), .side(HDS),
-        .inserted(disk_present), .protected_disk(wprot), .sense(sns),
+        .inserted(disk_present), .protected_disk(wprot), .button(eject_button), .sense(sns),
         .track(twig_track), .eject(twig_eject), .on_disk(on_disk),
         .timing(twig_timing));
     // The Twiggy timing track (carriage -1) gets its own track number. It
@@ -1285,7 +1286,7 @@ endmodule
 // in opposite track order.
 // Interface reference: alexthecat123/ESFloppy, twiggyInterface.cpp.
 module twiggy_mechanism(
-    input wire clk, reset, selected, side, inserted, protected_disk,
+    input wire clk, reset, selected, side, inserted, protected_disk, button,
     input wire [3:0] ph,
     output wire sense, eject, on_disk, timing,
     output wire [6:0] track
@@ -1321,11 +1322,21 @@ module twiggy_mechanism(
             if (known && delta == 3 && position != 0) position <= position - 1'b1;
         end
     end
+    // The eject button only asks: ROM 40 polls it (PH0 low, HDS high), then
+    // interrupts the 68000 or, with the drive disabled, unclamps the disk
+    // itself by stepping the carriage out. The drive latches a press until
+    // the controller raises PH2 with the button released.
+    reg pressed = 0;
+    always @(posedge clk) begin
+        if (reset || eject || !inserted) pressed <= 0;
+        else if (button) pressed <= 1;
+        else if (selected && ph[2]) pressed <= 0;
+    end
     // Eight phase transitions per track. CAL asserts just past track zero.
     wire [8:0] offset = position - 9'd12;
     wire [6:0] cylinder = position < 12 ? 7'd0 :
                           position >= 372 ? 7'd45 : {1'b0,offset[8:3]};
     assign track = side ? cylinder : 7'd45 - cylinder;
     assign sense = selected && (ph[0] ? (side ? inserted : position <= 12)
-                                      : (side ? 1'b0 : protected_disk));
+                                      : (side ? pressed : protected_disk));
 endmodule

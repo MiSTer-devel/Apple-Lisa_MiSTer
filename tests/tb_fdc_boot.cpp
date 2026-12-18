@@ -378,6 +378,58 @@ static void format_test() {
     printf("PASS %u ROM 40 formatted the disk\n", cycles);
 }
 
+// The Twiggy eject button only asks. With the drive enabled, ROM 40 raises
+// the drive's button interrupt and Lisa OS answers with an UNCLAMP; with the
+// drive disabled, ROM 40 unclamps the disk by itself.
+static void press_eject() {
+    dut.eject = 1;
+    step(200000);
+    dut.eject = 0;
+}
+static void eject_test() {
+    const int flag = dut.upper ? 0x02 : 0x20, clamped = dut.upper ? 0x25 : 0x27;
+    press_eject();
+    unsigned start = cycles;
+    while (!(peek(0x2f) & flag)) {
+        if (cycles - start > 100000000u) fail("no eject-button interrupt");
+        step(10000);
+    }
+    printf("%u eject button interrupt %02x\n", cycles, peek(0x2f));
+    command(0xff, 0x85);
+    while (dut.pb4) tick();
+    rwts(2, 0, 0, 0); // UNCLAMP, as Lisa OS does
+    start = cycles;
+    while (dut.present) {
+        if (cycles - start > 200000000u) fail("unclamp did not eject");
+        step(10000);
+    }
+    printf("PASS %u button, interrupt, unclamp: the disk is out\n", cycles);
+
+    dut.mount = 1;
+    tick();
+    dut.mount = 0;
+    // An enabled drive reports the insertion and waits for the OS's CLAMP.
+    const int inserted = dut.upper ? 0x01 : 0x10;
+    start = cycles;
+    while (!(peek(0x2f) & inserted)) {
+        if (cycles - start > 100000000u) fail("no disk-inserted interrupt");
+        step(10000);
+    }
+    command(0xff, 0x85);
+    while (dut.pb4) tick();
+    rwts(9, 0, 0, 0); // CLAMP
+    if (!peek(clamped)) fail("reinserted disk not clamped");
+    printf("%u reinserted and clamped\n", cycles);
+    command(dut.upper ? 0x08 : 0x80, 0x87); // disable the drive
+    press_eject();
+    start = cycles;
+    while (dut.present) {
+        if (cycles - start > 300000000u) fail("disabled drive did not eject");
+        step(10000);
+    }
+    printf("PASS %u button on a disabled drive: ROM 40 ejected it\n", cycles);
+}
+
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     if (argc > 1 && !strcmp(argv[1], "upper")) { dut.upper = 1; --argc; ++argv; }
@@ -385,7 +437,8 @@ int main(int argc, char **argv) {
     bool verify = argc > 1 && !strcmp(argv[1], "verify");
     bool seeks = argc > 1 && !strcmp(argv[1], "seek");
     bool format = argc > 1 && !strcmp(argv[1], "format");
-    bool write = race || verify || seeks || format || (argc > 1 && !strcmp(argv[1], "write"));
+    bool eject = argc > 1 && !strcmp(argv[1], "eject");
+    bool write = race || verify || seeks || format || eject || (argc > 1 && !strcmp(argv[1], "write"));
     if (write) { --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
     if ((dut.upper || write) && !dut.twiggy) fail("upper and write are Twiggy only");
@@ -424,6 +477,7 @@ int main(int argc, char **argv) {
     else if (verify) verify_test();
     else if (seeks) seek_test();
     else if (format) format_test();
+    else if (eject) eject_test();
     else if (write) write_test();
     if (soft_errors) printf("soft errors reported: %u\n", soft_errors);
 }
