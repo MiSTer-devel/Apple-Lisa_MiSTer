@@ -1,8 +1,8 @@
 #!/bin/bash
-# From repository root: bash tests/fdc_boot.sh [upper] [path/to/t001.dc42 | sony]
+# From repository root: bash tests/fdc_boot.sh [upper] [write] [path/to/t001.dc42 | sony]
 # No argument uses synthetic Twiggy sectors. Optional image is read-only.
 set -eu
-mode=(); if [[ $# -gt 0 && $1 == upper ]]; then mode=(upper); shift; fi
+mode=(); while [[ $# -gt 0 && ($1 == upper || $1 == write) ]]; do mode+=("$1"); shift; done
 if [[ $# -gt 0 && $1 != sony ]]; then set -- "$(realpath "$1")"; fi
 mkdir -p local
 cd rtl
@@ -14,4 +14,4 @@ timeout 45s verilator -j 4 --cc --exe --build --Mdir ../local/obj_fdc_boot \
     IOROM_2732.sv IO_RAM_444C_3.sv LS323_shiftreg.sv PROM_6309.sv \
     addressable_latch_LS259.sv decoder_2to4.sv parity_generator_LS280.sv \
     via6522.v z8530_scc.sv AM9512_FPU.sv
-timeout 180s ../local/obj_fdc_boot/Vtb_fdc_boot "${mode[@]}" "$@"
+timeout 900s ../local/obj_fdc_boot/Vtb_fdc_boot "${mode[@]}" "$@"

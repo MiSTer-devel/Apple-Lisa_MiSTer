@@ -20,18 +20,28 @@ static int peek(int address) {
     exit(1);
 }
 
+static unsigned writes;
+static bool allow_writes;
+
+// Serve hps_io block requests: a read streams a block in through
+// sd_buff_dout, a write reads sd_buff_din back one address per clock.
 static void tick() {
-    static bool prev_rd;
+    static bool prev_req, writing;
     static unsigned base;
-    if (dut.wr) fail("unexpected media write");
-    if (dut.rd && !prev_rd) {
+    bool req = dut.rd || dut.wr;
+    if (req && !prev_req) {
+        if (dut.rd && dut.wr) fail("read and write together");
+        if (dut.wr && !allow_writes) fail("unexpected media write");
         if (dut.lba > (dut.twiggy ? 1743 : 818)) fail("invalid SD block");
         base = dut.lba * 512;
+        writing = dut.wr;
+        writes += writing;
         dut.ack = 1;
         dut.idx = 0;
     }
-    prev_rd = dut.rd;
-    if (dut.ack) {
+    prev_req = req;
+    dut.bwr = dut.ack && !writing;
+    if (dut.ack && !writing) {
         unsigned p = base + 2 * dut.idx;
         dut.word_in = image[p] | (image[p + 1] << 8);
     }
@@ -39,8 +49,13 @@ static void tick() {
     dut.eval();
     dut.clk = 1;
     dut.eval();
+    if (dut.ack && writing) {
+        unsigned p = base + 2 * dut.idx;
+        image[p] = dut.word_out & 0xff;
+        image[p + 1] = dut.word_out >> 8;
+    }
     if (dut.ack && ++dut.idx == 0) dut.ack = 0;
-    if (++cycles > 480000000) fail("controller timeout");
+    if (++cycles > 2000000000u) fail("controller timeout");
 }
 
 static void step(int count) {
@@ -57,19 +72,121 @@ static void put(int address, int value) {
     step(160);
     if (peek(address) != value) fail("shared RAM write");
 }
-
 static void command(int arg, int opcode) {
     put(1, arg);
     put(0, opcode);
     while (peek(0)) step(1000);
-    printf("%u accepted %02x\n", cycles, opcode);
+}
+
+// Twiggy sectors per track: 22 on the outer tracks, one fewer per zone.
+static int spt(int track) {
+    return 22 - (track >= 4) - (track >= 11) - (track >= 17) - (track >= 23) -
+           (track >= 29) - (track >= 35) - (track >= 42);
+}
+
+static int twig_index(int side, int track, int sector) {
+    int base = side ? 851 : 0;
+    for (int t = 0; t < track; ++t) base += spt(t);
+    return base + sector;
+}
+
+static int pattern(int i, int side, int track, int sector) {
+    return (i * 7 + track * 13 + sector * 5 + side * 101 + 0x3c) & 0xff;
+}
+
+// RWTS through ROM 40: op 0 reads, 1 writes; buffer at $1F4 (tags), $200.
+static void rwts(int op, int side, int track, int sector) {
+    put(2, dut.upper ? 0x00 : 0x80);
+    put(3, side);
+    put(4, sector);
+    put(5, track);
+    put(6, 0);
+    command(op, 0x81);
+    while (!dut.pb4) {
+        // A8 drops DISK_DIAG during a normal read. Watch the actual vectors.
+        if (dut.ma == 0xfffe || dut.ma == 0xfffc) fail("controller restarted before FDIR");
+        tick();
+    }
+    if (peek(8)) {
+        fprintf(stderr, "%s side %d track %d sector %d status %02x\n",
+                op ? "write" : "read", side, track, sector, peek(8));
+        fail("RWTS error");
+    }
+    command(0xcc, 0x85);
+    while (dut.pb4) tick();
+}
+
+// Find where a written sector actually landed, to name a misplaced write.
+static void locate(int side, int track, int sector) {
+    for (int k = 0; k < 1702; ++k) {
+        int j = 0;
+        while (j < 512 && image[84 + 512 * k + j] == pattern(j, side, track, sector)) ++j;
+        if (j >= 16)
+            fprintf(stderr, "  pattern found at sector index %d (%d matching bytes)\n", k, j);
+    }
+}
+
+static void write_test() {
+    static const int targets[][3] = {{0, 2, 7}, {1, 30, 3}, {0, 45, 0}, {1, 0, 21}};
+    allow_writes = true;
+    unsigned before = writes;
+    for (auto &t : targets) {
+        for (int j = 0; j < 12; ++j) put(0x1f4 + j, pattern(j + 600, t[0], t[1], t[2]));
+        for (int j = 0; j < 512; ++j) put(0x200 + j, pattern(j, t[0], t[1], t[2]));
+        rwts(1, t[0], t[1], t[2]);
+        printf("%u wrote side %d track %d sector %d\n", cycles, t[0], t[1], t[2]);
+    }
+    rwts(0, 0, 20, 0); // a far track, so any cached dirty sector is flushed
+    step(2000000);
+    printf("%u media writes %u\n", cycles, writes - before);
+    for (auto &t : targets) {
+        int k = twig_index(t[0], t[1], t[2]);
+        for (int j = 0; j < 512; ++j)
+            if (image[84 + 512 * k + j] != pattern(j, t[0], t[1], t[2])) {
+                fprintf(stderr, "image data side %d track %d sector %d (index %d) byte %d\n",
+                        t[0], t[1], t[2], k, j);
+                locate(t[0], t[1], t[2]);
+                fail("written data not in the image");
+            }
+        for (int j = 0; j < 12; ++j)
+            if (image[871508 + 12 * k + j] != pattern(j + 600, t[0], t[1], t[2])) {
+                fprintf(stderr, "image tag side %d track %d sector %d byte %d\n",
+                        t[0], t[1], t[2], j);
+                fail("written tag not in the image");
+            }
+    }
+    for (auto &t : targets) {
+        rwts(0, t[0], t[1], t[2]);
+        for (int j = 0; j < 12; ++j)
+            if (peek(0x1f4 + j) != pattern(j + 600, t[0], t[1], t[2])) fail("readback tag");
+        for (int j = 0; j < 512; ++j)
+            if (peek(0x200 + j) != pattern(j, t[0], t[1], t[2])) fail("readback data");
+    }
+    printf("PASS %u firmware writes reach the image and read back\n", cycles);
+
+    // Lisa OS writes its last metadata and ejects at once. The pending sector
+    // must reach the image even though no other track is read first.
+    const int last[3] = {0, 10, 4};
+    for (int j = 0; j < 12; ++j) put(0x1f4 + j, pattern(j + 600, last[0], last[1], last[2]));
+    for (int j = 0; j < 512; ++j) put(0x200 + j, pattern(j, last[0], last[1], last[2]));
+    rwts(1, last[0], last[1], last[2]);
+    printf("%u wrote side 0 track 10 sector 4, ejecting\n", cycles);
+    rwts(2, 0, 0, 0); // UNCLAMP
+    step(20000000);
+    int k = twig_index(last[0], last[1], last[2]);
+    for (int j = 0; j < 512; ++j)
+        if (image[84 + 512 * k + j] != pattern(j, last[0], last[1], last[2]))
+            fail("sector written before eject was lost");
+    printf("PASS %u sector written just before eject reached the image\n", cycles);
 }
 
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     if (argc > 1 && !strcmp(argv[1], "upper")) { dut.upper = 1; --argc; ++argv; }
+    bool write = argc > 1 && !strcmp(argv[1], "write");
+    if (write) { --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
-    if (dut.upper && !dut.twiggy) fail("the upper drive is Twiggy only");
+    if ((dut.upper || write) && !dut.twiggy) fail("upper and write are Twiggy only");
     if (argc > 1 && dut.twiggy) {
         FILE *f = fopen(argv[1], "rb");
         if (!f || fread(image, 1, sizeof image, f) != sizeof image || fgetc(f) != EOF)
@@ -93,20 +210,11 @@ int main(int argc, char **argv) {
     command(dut.upper ? 0x08 : 0x80, 0x86); // TWGBOOT: enable the boot drive
     command(0xff, 0x85);
     while (dut.pb4) tick();
-    put(2, dut.upper ? 0x00 : 0x80); // DRV1 upper, DRV2 lower
-    for (int j = 3; j <= 6; ++j) put(j, 0); // side, sector, track, speed
-    command(0, 0x81);
-    while (!dut.pb4) {
-        // A8 drops DISK_DIAG during a normal read. Watch the actual vectors.
-        if (dut.ma == 0xfffe || dut.ma == 0xfffc) fail("controller restarted before FDIR");
-        tick();
-    }
-    if (peek(8)) fail("read error");
-    command(0xcc, 0x85);
-    while (dut.pb4) tick();
+    rwts(0, 0, 0, 0);
     for (int j = 0; j < 12; ++j)
         if (peek(0x1f4 + j) != image[(dut.twiggy ? 871508 : 409684) + j]) fail("tag mismatch");
     for (int j = 0; j < 512; ++j)
         if (peek(0x200 + j) != image[84 + j]) fail("data mismatch");
     printf("PASS %u %s sector zero, FDIR/PB4, tags and data\n", cycles, dut.upper ? "upper DR0" : "DR1");
+    if (write) write_test();
 }
