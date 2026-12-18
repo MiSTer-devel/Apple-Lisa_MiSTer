@@ -357,13 +357,35 @@ static void write_test() {
     printf("PASS %u sector written just before eject reached the image\n", cycles);
 }
 
+// What Lisa OS sends to format a Twiggy: one RWTS op 3 at side 0 track 0,
+// after it writes $FF to the confirm byte (offset 7). ROM 40 formats the
+// timing track first, then every track. Report where it stops.
+static void format_test() {
+    allow_writes = true;
+    put(2, dut.upper ? 0x00 : 0x80);
+    put(3, 0);
+    put(4, 0);
+    put(5, 0);
+    put(6, 0);
+    put(7, 0xff);
+    command(3, 0x81);
+    while (!dut.pb4) {
+        if (dut.ma == 0xfffe || dut.ma == 0xfffc) fail("controller restarted before FDIR");
+        tick();
+    }
+    printf("%u format status %02x\n", cycles, peek(8));
+    if (peek(8)) fail("format failed");
+    printf("PASS %u ROM 40 formatted the disk\n", cycles);
+}
+
 int main(int argc, char **argv) {
     setbuf(stdout, nullptr);
     if (argc > 1 && !strcmp(argv[1], "upper")) { dut.upper = 1; --argc; ++argv; }
     bool race = argc > 1 && !strcmp(argv[1], "race");
     bool verify = argc > 1 && !strcmp(argv[1], "verify");
     bool seeks = argc > 1 && !strcmp(argv[1], "seek");
-    bool write = race || verify || seeks || (argc > 1 && !strcmp(argv[1], "write"));
+    bool format = argc > 1 && !strcmp(argv[1], "format");
+    bool write = race || verify || seeks || format || (argc > 1 && !strcmp(argv[1], "write"));
     if (write) { --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
     if ((dut.upper || write) && !dut.twiggy) fail("upper and write are Twiggy only");
@@ -401,6 +423,7 @@ int main(int argc, char **argv) {
     if (race) race_test();
     else if (verify) verify_test();
     else if (seeks) seek_test();
+    else if (format) format_test();
     else if (write) write_test();
     if (soft_errors) printf("soft errors reported: %u\n", soft_errors);
 }

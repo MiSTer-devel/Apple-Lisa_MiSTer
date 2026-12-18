@@ -100,12 +100,17 @@ module sony_drive #(
     reg        wprot = 1'b1;
     reg image_twiggy = 0;
     wire [6:0] twig_track;
-    wire twig_eject, on_disk;
+    wire twig_eject, on_disk, twig_timing;
     twiggy_mechanism carriage(
         .clk(clk_sys), .reset(reset || !twiggy), .selected(sel), .ph(PH), .side(HDS),
         .inserted(disk_present), .protected_disk(wprot), .sense(sns),
-        .track(twig_track), .eject(twig_eject), .on_disk(on_disk));
-    wire [6:0] driveTrack = twiggy ? twig_track : sony_track;
+        .track(twig_track), .eject(twig_eject), .on_disk(on_disk),
+        .timing(twig_timing));
+    // The Twiggy timing track (carriage -1) gets its own track number. It
+    // lives only in the track buffer: ROM 40 formats and reads it back to
+    // calibrate the speed, and it never reaches the image.
+    localparam [6:0] T_TIMING = 7'd126;
+    wire [6:0] driveTrack = !twiggy ? sony_track : twig_timing ? T_TIMING : twig_track;
     reg        tach_q;      // TACH kept separate (driven by its own always block)
     reg        disk_in = 1'b0;  // disk-in-place latch (survives CPU reset; see below)
     reg        image_dc42 = 1'b0;
@@ -338,7 +343,15 @@ module sony_drive #(
         else if (ld_track < 42) begin twig_spt = 16; twig_base = 119 + ld_track * 11'd16; end
         else begin twig_spt = 15; twig_base = 161 + ld_track * 11'd15; end
     end
-    wire [4:0] spt = twiggy ? twig_spt :
+    // Timing track: ROM 40 formats it with 14 sectors, then 15 (21 on side
+    // 1), counts that no interleave table covers. Like ESFloppy, keep the
+    // headers in the order they arrive (physical slots) and play them back
+    // as written: {track, sector, side, format}, six bits each.
+    reg  [6:0] loaded_track = 7'd127;  // invalid at power-up so the first track loads
+    wire       timing_loaded = loaded_track == T_TIMING;
+    reg  [4:0] tt_count = 5'd0;        // headers written since the track loaded
+    reg [23:0] tt_hdr [0:21];
+    wire [4:0] spt = timing_loaded ? tt_count : twiggy ? twig_spt :
         (ld_track[6:4]==3'd0)?5'd12:(ld_track[6:4]==3'd1)?5'd11:
         (ld_track[6:4]==3'd2)?5'd10:(ld_track[6:4]==3'd3)?5'd9:5'd8;
     wire [6:0] trackm1 = ld_track - 7'd1;
@@ -393,7 +406,6 @@ module sony_drive #(
     reg [12:0] words_written;
     reg [12:0] wcount;
     reg [12:0] dst_wbase;
-    reg [6:0]  loaded_track = 7'd127;  // invalid at power-up so the first track loads
     reg        loaded_side;
     reg        sd_ack_d;
 
@@ -405,7 +417,9 @@ module sony_drive #(
     // not hold the current track. loaded_track resets to 127 (invalid), so a
     // fresh disk or a post-reset state always triggers a load. Combinational so
     // there is no pulse to miss.
-    wire cache_hit = driveTrack == loaded_track && drive_side == loaded_side;
+    // The timing track ignores HDS: ROM 40 uses one side for it, and a side
+    // change there would wipe the sectors it just formatted.
+    wire cache_hit = driveTrack == loaded_track && (drive_side == loaded_side || timing_loaded);
     wire need_load = disk_present && !cache_hit;
 
     // sticky diagnostics (survive reset) for the LFLP probe
@@ -478,6 +492,10 @@ module sony_drive #(
                         fb_sector <= fb_pick;
                         fb_job    <= 3'd0;
                         ld_state  <= FB_SECTOR;
+                    end else if (need_load && !(|wr_dirty) && driveTrack == T_TIMING) begin
+                        // Nothing to read: the format writes fill it.
+                        loaded_track <= T_TIMING;
+                        loaded_side  <= drive_side;
                     end else if (need_load && !(|wr_dirty)) begin
                         loaded_track <= 7'd127; // buffer is being overwritten
                         ld_side  <= drive_side;
@@ -675,8 +693,11 @@ module sony_drive #(
 
     // Never splice a partial sector from the old head into the new one.
     reg stream_reset = 1;
+    // An unformatted timing track has no sectors: send no flux.
     always @(posedge clk_sys)
-        stream_reset <= reset || !disk_present || !cache_hit || mount_event;
+        stream_reset <= reset || !disk_present || !cache_hit || mount_event ||
+                        (timing_loaded && tt_count == 5'd0);
+    wire [23:0] tt_play = tt_hdr[enc_sector < 5'd22 ? enc_sector : 5'd0];
 
     sony_gcr_encoder enc (
         .clk   (clk_sys),
@@ -686,6 +707,7 @@ module sony_drive #(
         .sides (image_ds),
         .twiggy(twiggy), .spt(spt),
         .track (loaded_track),
+        .timing(timing_loaded), .header(tt_play),
         .o_sector (enc_sector),
         .o_srcoff (enc_srcoff),
         .idata (enc_idata),
@@ -700,7 +722,7 @@ module sony_drive #(
     // The Lisa spins the drive whenever it is SELECTED (it does not use the Sony
     // MOTORON register; the firmware left it off on hardware). force_motor keeps
     // a live override for experiments.
-    wire active = (sel && (!twiggy || (motor && on_disk))) | force_motor;
+    wire active = (sel && (!twiggy || (motor && (on_disk || timing_loaded)))) | force_motor;
 
     reg [8:0] bit_div;
     reg [3:0] cell_idx;
@@ -796,7 +818,8 @@ module sony_drive #(
     // Byte stream: hunt D5 AA AD, take the sector byte, then 6&2-decode the
     // 699 GCR bytes (inverse of sony_gcr_encoder's whitening chain) and
     // write the 524 payload bytes pairwise into the track buffer words.
-    // Address-field writes (format) are ignored for now.
+    // Address-field writes (format, D5 AA 96) only matter on the timing
+    // track, which keeps them; the fixed layout regenerates all others.
     // ==================================================================
     function automatic [6:0] denib;   // {valid, 6-bit value} from a GCR byte
         input [7:0] g;
@@ -831,8 +854,16 @@ module sony_drive #(
     reg        wr_byte_stb;                   // one-clk: wr_byte valid
     reg [7:0]  wr_byte;
     // field parser
-    localparam WPS_HUNT_D5=3'd0, WPS_AA=3'd1, WPS_AD=3'd2, WPS_SECT=3'd3, WPS_FIELD=3'd4;
+    localparam WPS_HUNT_D5=3'd0, WPS_AA=3'd1, WPS_AD=3'd2, WPS_SECT=3'd3, WPS_FIELD=3'd4,
+               WPS_HDR=3'd5;
     reg [2:0]  wps = WPS_HUNT_D5;
+    // address-field (format) writes: D5 AA 96, track, sector, side, format, sum
+    reg [2:0]  wr_hcnt = 3'd0;
+    reg [23:0] wr_hdr = 24'd0;
+    reg        wr_hbad = 1'b0;
+    reg  [4:0] tt_first = 5'd0;               // first sector of this format pass
+    reg  [4:0] tt_prev = 5'd0;                // slot of the last header
+    reg        tt_hdr_last = 1'b0;            // the next data field follows it
     reg [4:0]  wr_sector = 5'd0;
     reg [9:0]  wr_gcrcnt = 10'd0;             // GCR bytes consumed in the field
     reg [1:0]  wr_qpos = 2'd0;                // position within a quad
@@ -855,6 +886,17 @@ module sony_drive #(
     reg [19:0] wr_settle = 20'd0;             // ~10ms since last write activity
 
     wire [6:0] dn = denib(wr_byte);
+    // A timing-track data field with no header just before it goes to the
+    // slot whose header carries its sector number.
+    integer tt_i;
+    reg  [4:0] tt_find;
+    always @* begin
+        tt_find = 5'd31;
+        for (tt_i = 21; tt_i >= 0; tt_i = tt_i - 1)
+            if (tt_i < tt_count && tt_hdr[tt_i][17:12] == dn[5:0])
+                tt_find = tt_i[4:0];
+    end
+    wire [5:0] wr_hsum = wr_hdr[23:18] ^ wr_hdr[17:12] ^ wr_hdr[11:6] ^ wr_hdr[5:0];
     // payload byte target word/bytesel (byte offset = wr_bytecnt: 0..11 tags, 12..523 data)
     wire       wr_istag  = (wr_bytecnt < 10'd12);
     wire [9:0] wr_doff   = wr_bytecnt - 10'd12;
@@ -868,8 +910,9 @@ module sony_drive #(
     wire       fb_busy = ld_state == FB_SECTOR || ld_state >= FB_SETUP;
     wire       ld_filling = ld_state != LD_IDLE && !fb_busy;
     reg        fb_redirty = 1'b0;     // flushing sector rewritten meanwhile
-    wire       wr_buffer_ready = disk_present && !wprot && !ld_filling &&
-                                 (!twiggy || (sel && on_disk)) && cache_hit && wr_sector < spt;
+    wire       wr_track_ready = disk_present && !wprot && !ld_filling && cache_hit &&
+                                (!twiggy || (sel && (on_disk || timing_loaded)));
+    wire       wr_buffer_ready = wr_track_ready && wr_sector < spt;
 
     always @(posedge clk_sys) begin
         wrd_d <= WRD;
@@ -880,6 +923,11 @@ module sony_drive #(
         // copied it, so the newer data goes out on the next pass.
         if (fb_clr_stb && !fb_redirty) wr_dirty[fb_clr_sec] <= 1'b0;
         if (fb_clr_stb) fb_redirty <= 1'b0;
+        // Every visit to the timing track starts unformatted.
+        if (!timing_loaded) begin
+            tt_count    <= 5'd0;
+            tt_hdr_last <= 1'b0;
+        end
         if (wr_active)       wr_settle <= 20'd815000;      // ~10ms @81.5MHz
         else if (|wr_settle) wr_settle <= wr_settle - 20'd1;
 
@@ -930,9 +978,40 @@ module sony_drive #(
             WPS_HUNT_D5: if (wr_byte == 8'hD5) wps <= WPS_AA;
             WPS_AA:      wps <= (wr_byte == 8'hAA) ? WPS_AD : WPS_HUNT_D5;
             WPS_AD:      if (wr_byte == 8'hAD) begin wps <= WPS_SECT; wr_marks <= wr_marks + 8'd1; end
+                         else if (wr_byte == 8'h96) begin
+                             wps <= WPS_HDR; wr_hcnt <= 3'd0; wr_hbad <= 1'b0;
+                         end
                          else wps <= (wr_byte == 8'hD5) ? WPS_AA : WPS_HUNT_D5;
+            WPS_HDR: begin
+                // Only the timing track keeps headers; elsewhere the fixed
+                // layout regenerates them.
+                wr_hbad <= wr_hbad | !dn[6];
+                wr_hcnt <= wr_hcnt + 3'd1;
+                if (wr_hcnt != 3'd4) begin
+                    wr_hdr <= {wr_hdr[17:0], dn[5:0]};
+                end else begin
+                    wps <= WPS_HUNT_D5;
+                    if (!wr_hbad && dn[6] && dn[5:0] == wr_hsum && wr_hdr[23:18] == 6'h3F &&
+                        timing_loaded && wr_track_ready) begin : tt_store
+                        // ESFloppy: the first sector again starts a new pass.
+                        reg [4:0] slot;
+                        slot = (tt_count == 5'd0 || wr_hdr[17:12] == {1'b0, tt_first}) ? 5'd0 : tt_count;
+                        if (slot == 5'd0) tt_first <= wr_hdr[16:12];
+                        if (slot < 5'd22) begin
+                            tt_hdr[slot] <= wr_hdr;
+                            tt_count     <= slot + 5'd1;
+                            tt_prev      <= slot;
+                            tt_hdr_last  <= 1'b1;
+                        end
+                    end
+                end
+            end
             WPS_SECT: begin
-                wr_sector <= dn[6] && !dn[5] ? dn[4:0] : 5'd31;
+                if (timing_loaded) begin
+                    wr_sector   <= tt_hdr_last ? tt_prev : tt_find;
+                    tt_hdr_last <= 1'b0;
+                end else
+                    wr_sector <= dn[6] && !dn[5] ? dn[4:0] : 5'd31;
                 wc1 <= 8'd0; wc2 <= 8'd0; wc3 <= 8'd0; wc2x <= 1'b0; wc3x <= 1'b0;
                 wr_gcrcnt  <= 10'd0;
                 wr_qpos    <= 2'd0;
@@ -1019,7 +1098,7 @@ module sony_drive #(
                     wr_bytecnt <= wr_bytecnt + 10'd1;
                     if (wr_bytecnt == 10'd523 && wr_buffer_ready) begin
                         wr_commits <= wr_commits + 8'd1;
-                        wr_dirty[wr_sector] <= 1'b1;
+                        if (!timing_loaded) wr_dirty[wr_sector] <= 1'b1;
                         if (fb_busy && wr_sector == fb_sector) fb_redirty <= 1'b1;
                     end
                 end
@@ -1208,7 +1287,7 @@ endmodule
 module twiggy_mechanism(
     input wire clk, reset, selected, side, inserted, protected_disk,
     input wire [3:0] ph,
-    output wire sense, eject, on_disk,
+    output wire sense, eject, on_disk, timing,
     output wire [6:0] track
 );
     reg [8:0] position = 16;
@@ -1226,6 +1305,7 @@ module twiggy_mechanism(
     assign eject = position == 432;
     // Neither the timing track (-1) nor the eject ramp belongs in DC42.
     assign on_disk = position > 12 && position < 380;
+    assign timing = position <= 12;
     // The carriage stays put while the drive is deselected, so keep the last
     // phase across a deselect. Forgetting it made the first pattern after a
     // reselect a free reference instead of a step, and inward seeks lost

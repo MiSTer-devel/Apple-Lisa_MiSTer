@@ -81,6 +81,21 @@ module tb_fdc_boot(
                       drive.carriage.delta == 2) ? " JUMP2" : "");
     end
 
+    // Timing track (carriage -1): report each header and data field the
+    // lower drive keeps there. Only a format writes it.
+    reg [4:0] t_tt = 0;
+    reg [7:0] t_commits = 0;
+    always @(posedge clk) begin
+        t_tt <= drive.tt_count;
+        t_commits <= drive.wr_commits;
+        if (drive.timing_loaded && drive.tt_count != t_tt && drive.tt_count != 0)
+            $display("TIMING header slot %0d sector %0d side %0d format %02x",
+                     drive.tt_count - 1, drive.wr_hdr[17:12], drive.wr_hdr[11:6],
+                     drive.wr_hdr[5:0]);
+        if (drive.timing_loaded && drive.wr_commits != t_commits)
+            $display("TIMING data slot %0d", drive.wr_sector);
+    end
+
     assign rd = lo_rd | up_rd;
     assign wr = lo_wr | up_wr;
     assign lba = upper ? up_lba : lo_lba;

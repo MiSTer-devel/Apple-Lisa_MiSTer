@@ -23,6 +23,10 @@ module sony_gcr_encoder (
    input twiggy,
    input [4:0] spt,
    input [6:0] 	track, // current track
+   // Twiggy timing track: sectors go out in slot order with the headers
+   // the guest wrote, {track, sector, side, format}, for the current slot.
+   input timing,
+   input [23:0] header,
 
    // Source byte selectors -> sony_drive maps these to the per-track buffer.
    // src_offset runs 0..523 within a 524-byte Lisa sector: 0..11 = tags,
@@ -41,10 +45,10 @@ module sony_gcr_encoder (
    assign o_sync   = (state == STATE_SYN0) || (state == STATE_SYN1);
 
    wire [4:0] half_track = (spt + 5'd1) >> 1;
-   wire [5:0] sec_in_tr = {1'b0, sector};
-   wire [5:0] track_low = track[5:0];
-   wire [5:0] track_hi = twiggy ? {5'b0, side} : { side, 4'b0000, track[6] };
-   wire [5:0] format = twiggy ? 6'h01 : { sides, 5'h2 };          // double sided = 22, single sided = 2
+   wire [5:0] sec_in_tr = timing ? header[17:12] : {1'b0, sector};
+   wire [5:0] track_low = timing ? header[23:18] : track[5:0];
+   wire [5:0] track_hi = timing ? header[11:6] : twiggy ? {5'b0, side} : { side, 4'b0000, track[6] };
+   wire [5:0] format = timing ? header[5:0] : twiggy ? 6'h01 : { sides, 5'h2 };          // double sided = 22, single sided = 2
    wire [5:0] checksum = track_low ^ sec_in_tr ^ track_hi ^ format;
 
    // data input to the sony encoder during address block
@@ -329,7 +333,9 @@ always @(posedge clk or posedge rst) begin
 				   src_offset <= 10'd0;
 
 					// interleave of 2
-					if (twiggy) begin
+					if (timing) begin
+                        sector <= (sector + 5'd1 >= spt) ? 5'd0 : sector + 5'd1;
+                    end else if (twiggy) begin
                         // Alternate the two halves, e.g. 0,11,1,12,...,10,21.
                         if (sector < half_track)
                             sector <= (sector + half_track == spt) ? 5'd0 : sector + half_track;
