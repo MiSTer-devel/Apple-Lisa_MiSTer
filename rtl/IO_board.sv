@@ -1139,18 +1139,26 @@ module IO_board(
     // its baud generators advance only on these strobes (single-clock + enable
     // architecture) -- previously the serial engine ran at raw clk_sys (81.5MHz),
     // making every baud rate ~22x too fast. Channel B uses sccck_en (3.6864MHz,
-    // the real SCC crystal, Uniplus-patched for exact 9600). Channel A wants
-    // ~4MHz PCLK, so halve copck2x_en (7.80MHz) to ~3.90MHz.
-    logic scc_pclk_div = 1'b0;
-    always_ff @(posedge clk_sys) if (copck2x_en) scc_pclk_div <= ~scc_pclk_div;
-    wire scc_pclk_en = copck2x_en & scc_pclk_div;   // ~3.90 MHz strobe
+    // the real SCC crystal, Uniplus-patched for exact 9600). Channel A runs
+    // its baud generator from PCLK, which the Lisa Hardware Manual (Sep 1982,
+    // sec. 6.6) gives as the 4M signal: the FDC's 16 MHz divided by 4. Its
+    // channel A time constants (fig. 2-10: 11/24/50/102 at 9600..1200 x16,
+    // -0.16%) only fit 4.000 MHz. This used to be copck2x_en/2 (~3.90 MHz),
+    // which ran every PCLK-based channel A rate ~2.4% slow. Generated here
+    // rather than in clock_divider so the IO_board port list (and the
+    // testbenches that instantiate it) stay unchanged.
+    // inc = round((4.000 / 81.50016) * 2^32) = 210795527
+    reg  [31:0] scc_pclk_acc = 32'd0;
+    wire [32:0] scc_pclk_sum = {1'b0, scc_pclk_acc} + 33'd210795527;
+    always_ff @(posedge clk_sys) scc_pclk_acc <= scc_pclk_sum[31:0];
+    wire scc_pclk_en = scc_pclk_sum[32];   // 4.000 MHz strobe
 
     // Now go ahead and instantiate the SCC core
     z8530_scc absolutely_amazing_scc_implementation (
         .clk(clk_sys),  // one fast clock for the whole SCC
         .pclk(clk_sys),
         .sclk(clk_sys),
-        .pclk_en(scc_pclk_en), // Ch A serial-domain enable (~3.90 MHz)
+        .pclk_en(scc_pclk_en), // Ch A serial-domain enable (4.000 MHz PCLK)
         .sclk_en(sccck_en),    // Ch B serial-domain enable (3.6864 MHz)
         .reset_n(_RESET_SYSTEM), // Active-low reset; make sure to use the DOTCK-synchronized one not the C16M one
         .cs_n(~CS_SCC), // Chip select, read, and write strobes, all active-low
