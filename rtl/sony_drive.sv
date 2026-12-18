@@ -1226,12 +1226,15 @@ module twiggy_mechanism(
     assign eject = position == 432;
     // Neither the timing track (-1) nor the eject ramp belongs in DC42.
     assign on_disk = position > 12 && position < 380;
+    // The carriage stays put while the drive is deselected, so keep the last
+    // phase across a deselect. Forgetting it made the first pattern after a
+    // reselect a free reference instead of a step, and inward seeks lost
+    // one transition each time until the head sat a track short.
     always @(posedge clk) begin
         if (reset || eject) begin
             position <= 16;
             known <= 0;
-        end else if (!selected) known <= 0;
-        else if (!phase[2]) begin
+        end else if (selected && !phase[2]) begin
             known <= 1;
             last_phase <= phase[1:0];
             if (known && delta == 1) position <= position + 1'b1;
