@@ -42,7 +42,14 @@ module sony_gcr_encoder (
 
    assign o_sector = sector;
    assign o_srcoff = src_offset;
-   assign o_sync   = (state == STATE_SYN0) || (state == STATE_SYN1);
+   // Twiggy timing bytes: every Twiggy track carries ten $A9 bytes in place
+   // of the last ten sync bytes before logical sector 0's address field
+   // (ESFloppy GCRLib.cpp). ROM 40's S1f19 counts revolutions by hunting for
+   // six $A9 then a D5 within eight bytes. They go out as plain 8-cell bytes.
+   wire timing_byte = twiggy && (state == STATE_SYN0) && (count >= 10'd46) &&
+                      (sec_in_tr == 6'd0);
+   assign o_sync   = ((state == STATE_SYN0) && !timing_byte) ||
+                     (state == STATE_SYN1);
 
    wire [4:0] half_track = (spt + 5'd1) >> 1;
    wire [5:0] sec_in_tr = timing ? header[17:12] : {1'b0, sector};
@@ -140,6 +147,7 @@ module sony_gcr_encoder (
 		  (state == STATE_DATA)?sony_to_disk_byte:
 		  (state == STATE_DSUM)?sony_to_disk_byte:
 		  (state == STATE_DTRL)?odata_dtrl:
+		  timing_byte?8'ha9:
 		  8'hff;
 
    // ------------------------ nibbler ----------------------------
