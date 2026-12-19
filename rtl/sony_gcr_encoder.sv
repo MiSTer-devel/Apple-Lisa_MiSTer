@@ -27,6 +27,12 @@ module sony_gcr_encoder (
    // the guest wrote, {track, sector, side, format}, for the current slot.
    input timing,
    input [23:0] header,
+   // Twiggy revolution length in bit cells (0 = none). After the last
+   // sector, sync bytes pad the revolution out to this length before slot 0,
+   // like ESFloppy's targetTrackLength. sync_cells is the serializer's last
+   // cell index for a sync byte, so a sync byte lasts sync_cells+1 cells.
+   input [17:0] rev_cells_target,
+   input [3:0] sync_cells,
 
    // Source byte selectors -> sony_drive maps these to the per-track buffer.
    // src_offset runs 0..523 within a 524-byte Lisa sector: 0..11 = tags,
@@ -49,7 +55,7 @@ module sony_gcr_encoder (
    wire timing_byte = twiggy && (state == STATE_SYN0) && (count >= 10'd46) &&
                       (sec_in_tr == 6'd0);
    assign o_sync   = ((state == STATE_SYN0) && !timing_byte) ||
-                     (state == STATE_SYN1);
+                     (state == STATE_SYN1) || (state == STATE_PAD);
 
    wire [4:0] half_track = (spt + 5'd1) >> 1;
    wire [5:0] sec_in_tr = timing ? header[17:12] : {1'b0, sector};
@@ -117,6 +123,7 @@ module sony_gcr_encoder (
    localparam STATE_DATA = 4'd6;      // the payload itself
    localparam STATE_DSUM = 4'd7;      // 4 bytes data checksum
    localparam STATE_DTRL = 4'd8;      // 3 bytes data block trailer
+   localparam STATE_PAD  = 4'd9;      // Twiggy: sync up to the revolution length
    localparam STATE_WAIT = 4'd15;     // wait until start of next sector
 
    // output data during address block
@@ -247,14 +254,43 @@ reg [3:0]  state;
 reg [9:0]  count;
 reg [4:0]  sector;
 reg [9:0] src_offset;
+
+// Cells in this revolution so far, including the byte now finishing: at a
+// ready pulse the serializer has just shifted out the byte for the current
+// state and count.
+reg [17:0] rev_cells;
+wire [17:0] byte_cells = o_sync ? {14'd0, sync_cells} + 18'd1 : 18'd8;
+wire [17:0] rev_cells_next = rev_cells + byte_cells;
+wire pad_more = twiggy && (rev_cells_next < rev_cells_target);
+
+// interleave of 2
+reg [4:0] next_sector;
+always @* begin
+	if (timing)
+		next_sector = (sector + 5'd1 >= spt) ? 5'd0 : sector + 5'd1;
+	else if (twiggy) begin
+		// Alternate the two halves, e.g. 0,11,1,12,...,10,21.
+		if (sector < half_track)
+			next_sector = (sector + half_track == spt) ? 5'd0 : sector + half_track;
+		else
+			next_sector = (sector - half_track + 1 == half_track) ? 5'd0 :
+			              sector - half_track + 5'd1;
+	end else if ((sector == spt-5'd2) || (sector == spt-5'd1))
+		next_sector = {4'd0, !sector[0]};
+	else
+		next_sector = sector + 5'd2;
+end
+
 always @(posedge clk or posedge rst) begin
 	if(rst) begin
 		count <= 10'd0;
 		state <= STATE_SYN0;
 		sector <= 5'd0;
 	   src_offset <= 10'd0;
+		rev_cells <= 18'd0;
 	end else if(ready) begin
 		count <= count + 10'd1;
+		rev_cells <= rev_cells_next;
 
 	   if(strobe)
 			src_offset <= src_offset + 10'd1;
@@ -333,26 +369,24 @@ always @(posedge clk or posedge rst) begin
 				end
 			end
 
-			// fill sector up to 1024 bytes
+			// next sector; before slot 0, pad the revolution if it is short
 			STATE_WAIT: begin
-				begin
-					count <= 10'd0;
+				count <= 10'd0;
+				src_offset <= 10'd0;
+				sector <= next_sector;
+				if (next_sector == 5'd0 && pad_more)
+					state <= STATE_PAD;
+				else begin
 					state <= STATE_SYN0;
-				   src_offset <= 10'd0;
+					if (next_sector == 5'd0) rev_cells <= 18'd0;
+				end
+			end
 
-					// interleave of 2
-					if (timing) begin
-                        sector <= (sector + 5'd1 >= spt) ? 5'd0 : sector + 5'd1;
-                    end else if (twiggy) begin
-                        // Alternate the two halves, e.g. 0,11,1,12,...,10,21.
-                        if (sector < half_track)
-                            sector <= (sector + half_track == spt) ? 5'd0 : sector + half_track;
-                        else
-                            sector <= (sector - half_track + 1 == half_track) ? 5'd0 :
-                                      sector - half_track + 5'd1;
-                    end else if ((sector == spt-5'd2) ||
-                                 (sector == spt-5'd1)) sector <= {4'd0, !sector[0]};
-                    else sector <= sector + 5'd2;
+			STATE_PAD: begin
+				count <= 10'd0;
+				if (!pad_more) begin
+					state <= STATE_SYN0;
+					rev_cells <= 18'd0;
 				end
 			end
 		endcase

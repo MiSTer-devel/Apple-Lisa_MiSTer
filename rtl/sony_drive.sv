@@ -700,6 +700,34 @@ module sony_drive #(
                         (timing_loaded && tt_count == 5'd0);
     wire [23:0] tt_play = tt_hdr[enc_sector < 5'd22 ? enc_sector : 5'd0];
 
+    // Last cell index of a self-sync byte; see the serializer below.
+    wire [3:0] sync_cells_eff = (sync_cells_ovr != 4'd0) ? sync_cells_ovr : 4'd11;
+
+    // Twiggy revolution length in bit cells, from ESFloppy's
+    // targetTrackLength (GCR byte times). ROM 40 times a revolution of the
+    // timing track between $A9 bursts and wants $494F-$49E6 loop counts of
+    // 20 6504 cycles, so a short track fails with err_cant_setspd. Our 6504
+    // runs at 16.3/8 = 2.0375 MHz, not 2.000, so a real 4-cycle bit cell is
+    // 160 clk while ours is 163: each length is ESFloppy's x8 x160/163.
+    // Timing track: 11781 bytes on side 0 (14 or 15 sectors), 17266 on side
+    // 1 (21). Normal tracks scale with the zone's sector count; ours already
+    // run longer than these (12-cell syncs), so they get no padding today.
+    reg [17:0] rev_cells;
+    always @* begin
+        if (!twiggy) rev_cells = 18'd0;
+        else if (timing_loaded) rev_cells = drive_side ? 18'd135586 : 18'd92513;
+        else case (twig_spt)
+            5'd22: rev_cells = 18'd134887;
+            5'd21: rev_cells = 18'd128762;
+            5'd20: rev_cells = 18'd122637;
+            5'd19: rev_cells = 18'd116511;
+            5'd18: rev_cells = 18'd110386;
+            5'd17: rev_cells = 18'd104253;
+            5'd16: rev_cells = 18'd98128;
+            default: rev_cells = 18'd91995;
+        endcase
+    end
+
     sony_gcr_encoder enc (
         .clk   (clk_sys),
         .ready (enc_ready),
@@ -709,6 +737,8 @@ module sony_drive #(
         .twiggy(twiggy), .spt(spt),
         .track (loaded_track),
         .timing(timing_loaded), .header(tt_play),
+        .rev_cells_target(rev_cells),
+        .sync_cells(sync_cells_eff),
         .o_sector (enc_sector),
         .o_srcoff (enc_srcoff),
         .idata (enc_idata),
@@ -741,7 +771,7 @@ module sony_drive #(
     // costing the sequencer ~1 sync byte of re-framing; at 10 cells the
     // remaining gap was marginal and find_data_header timed out (~half the
     // attempts, err $48). Measured on hw: 12-cell syncs -> $48 = 0.
-    wire [3:0] sync_cells_eff = (sync_cells_ovr != 4'd0) ? sync_cells_ovr : 4'd11;
+    // (sync_cells_eff is declared above the encoder, which also needs it.)
     wire [3:0] cells_last = cur_sync ? sync_cells_eff : 4'd7;
 
     always @(posedge clk_sys) begin

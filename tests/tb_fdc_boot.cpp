@@ -7,6 +7,9 @@
 static Vtb_fdc_boot dut;
 static unsigned char image[892928];
 static unsigned cycles;
+// cycles wraps at 2^32; the cap counts in 64 bits so a whole-disk format can
+// run past it.
+static unsigned long long total_cycles, cycle_cap = 4000000000ull;
 
 static int peek(int address) {
     dut.addr = address;
@@ -70,7 +73,8 @@ static void tick() {
         image[p + 1] = dut.word_out >> 8;
     }
     if (dut.ack && ++dut.idx == 0) dut.ack = 0;
-    if (++cycles > 4000000000u) fail("controller timeout");
+    ++cycles;
+    if (++total_cycles > cycle_cap) fail("controller timeout");
 }
 
 static void step(int count) {
@@ -362,6 +366,7 @@ static void write_test() {
 // timing track first, then every track. Report where it stops.
 static void format_test() {
     allow_writes = true;
+    cycle_cap = ~0ull;
     put(2, dut.upper ? 0x00 : 0x80);
     put(3, 0);
     put(4, 0);
@@ -369,10 +374,27 @@ static void format_test() {
     put(6, 0);
     put(7, 0xff);
     command(3, 0x81);
-    while (!dut.pb4) {
+    // S1f7f stores each revolution count at D9a:D99 (ROM wants $494F-$49E6)
+    // and counts its speed retries down in D9b.
+    // Progress: iiob_side ($33) and iiob_trk ($35) as the ROM walks the disk.
+    int tries = -1, where = -1;
+    for (unsigned n = 0; !dut.pb4; n++) {
         if (dut.ma == 0xfffe || dut.ma == 0xfffc) fail("controller restarted before FDIR");
         tick();
+        if ((n & 4095) != 0) continue;
+        if (peek(0x9b) != tries) {
+            tries = peek(0x9b);
+            printf("%u revolution count %02x%02x, retries left %02x\n",
+                   cycles, peek(0x9a), peek(0x99), tries);
+        }
+        if ((peek(0x33) << 8 | peek(0x35)) != where) {
+            where = peek(0x33) << 8 | peek(0x35);
+            printf("%llu formatting side %d track %d\n", total_cycles, where >> 8,
+                   where & 0xff);
+            fflush(stdout);
+        }
     }
+    printf("%u revolution count %02x%02x\n", cycles, peek(0x9a), peek(0x99));
     printf("%u format status %02x\n", cycles, peek(8));
     if (peek(8)) fail("format failed");
     printf("PASS %u ROM 40 formatted the disk\n", cycles);
