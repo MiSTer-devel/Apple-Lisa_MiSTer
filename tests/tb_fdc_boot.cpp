@@ -398,6 +398,50 @@ static void format_test() {
     printf("%u format status %02x\n", cycles, peek(8));
     if (peek(8)) fail("format failed");
     printf("PASS %u ROM 40 formatted the disk\n", cycles);
+    command(0xcc, 0x85);
+    while (dut.pb4) tick();
+
+    // Format writes zeroed tags and data (clr_data_buf). Read a sector in
+    // several zones on both sides, then let the last writeback finish and
+    // check the whole image.
+    static const int probe[][3] = {{0, 0, 21}, {0, 22, 7}, {0, 45, 14},
+                                   {1, 0, 0}, {1, 23, 5}, {1, 45, 9}};
+    for (const auto &s : probe) {
+        rwts(0, s[0], s[1], s[2]);
+        for (int j = 0; j < 524; ++j)
+            if (peek(0x1f4 + j)) {
+                fprintf(stderr, "side %d track %d sector %d byte %d = %02x\n",
+                        s[0], s[1], s[2], j, peek(0x1f4 + j));
+                fail("formatted sector not blank");
+            }
+    }
+    step(2000000);
+    for (int k = 0; k < 1702; ++k) {
+        for (int j = 0; j < 512; ++j)
+            if (image[84 + 512 * k + j]) {
+                fprintf(stderr, "image sector index %d data byte %d\n", k, j);
+                fail("formatted image not blank");
+            }
+        for (int j = 0; j < 12; ++j)
+            if (image[871508 + 12 * k + j]) {
+                fprintf(stderr, "image sector index %d tag byte %d\n", k, j);
+                fail("formatted image not blank");
+            }
+    }
+    printf("%u formatted disk reads back blank, image all zero\n", cycles);
+
+    // Lisa OS then writes the bad-block directory on the spare track (side 1
+    // track 23): sector 13, then sector 0. Both must read back and reach
+    // the image.
+    static const int bbdir[][3] = {{1, 23, 13}, {1, 23, 0}};
+    for (const auto &s : bbdir) {
+        fill(0, s);
+        rwts(1, s[0], s[1], s[2]);
+    }
+    rwts(0, 0, 20, 0);
+    step(2000000);
+    for (const auto &s : bbdir) expect(0, s, "bad-block directory");
+    printf("PASS %u formatted disk reads back and takes the bad-block directory\n", cycles);
 }
 
 // The Twiggy eject button only asks. With the drive enabled, ROM 40 raises
