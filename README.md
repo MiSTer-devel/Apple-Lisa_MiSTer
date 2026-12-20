@@ -44,7 +44,7 @@ when the Lisa failed" disk‑check dialog on the next boot.
 ### Mounting a ProFile disk
 
 ProFile images live in `/media/fat/games/Apple-Lisa/` and are
-**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes), named `.img`, `.image` or `.vhd`. Mount one from the OSD (`HDD`), or auto‑mount at launch with an `.mgl` file:
+**532‑byte‑per‑block** raw images (e.g. `profile.img` = 9728 × 532 bytes), named `.img`, `.image` or `.vhd`. Mount one from the OSD (`ProFile HDD`), or auto‑mount at launch with an `.mgl` file:
 
 ```xml
 <mistergamedescription>
@@ -73,31 +73,31 @@ to open `.dc42`, `.dc`, `.image`, `.img` or `.dsk` files. Raw images have no pla
 store the Lisa's sector tags. The drive supplies zeroes for those tags, so use
 tagged Disk Copy 4.2 for Lisa disks that depend on them.
 
-For MacWorks Plus, select **I/O ROM → A8**, **Sony Drive → 800K** and **Apply & Reset**. The bundled A8 supports both drive types. The experimental 800K drive accepts 400K disks as well as raw 800K images (819,200 bytes) and Disk Copy 4.2 images (819,284 bytes without tags or 838,484 with tags). Use writable copies for testing. Hardware verification is pending.
+For MacWorks Plus, select **I/O ROM → A8**, **Advanced → Sony Drive → 800K** and **Apply & Reset**. The bundled A8 supports both drive types. The experimental 800K drive accepts 400K disks as well as raw 800K images (819,200 bytes) and Disk Copy 4.2 images (819,284 bytes without tags or 838,484 with tags). Use writable copies for testing. Hardware verification is pending.
 
-To save to a floppy from the desktop it must already be in Lisa Office System format — **formatting/initializing a blank floppy in the core does not work yet**. Mount an already‑formatted disk and drag documents onto it. As with the ProFile, let the drive settle after a save and power down cleanly with `F11`: a sector written immediately before an abrupt eject may not be flushed.
+To save documents from the desktop, mount a Sony disk already formatted for Lisa Office System. As with the ProFile, let the drive settle after a save and power down cleanly with `F11`: a sector written immediately before an abrupt eject may not be flushed.
 
 ### Mounting a Twiggy disk (experimental)
 
-Choose **Advanced → I/O ROM → 40 (Twiggy)** and **Apply & Reset**. The Lisa 1 has two Twiggy drives, and the OSD lists them in the boot menu's order: **Floppy (Twiggy 1)** is the upper drive, slot `S2`, boot choice 1 (Apple‑1). **Floppy (Twiggy 2)** is the lower drive, slot `S1`, boot choice 2 (Apple‑2). The ProFile is choice 3. Each drive keeps its own disk, head position, write protection and pending writes, so you can boot from either one and copy between them. Return to **A8 (Sony)** for 3.5-inch disks. Twiggy 1 is unused in that mode.
+Choose **I/O ROM → 40 (Twiggy)** and **Apply & Reset**. The Lisa 1 has two Twiggy drives, and the OSD lists them in the boot menu's order: **Floppy (Twiggy 1)** is the upper drive, slot `S2`, boot choice 1 (Apple‑1). **Floppy (Twiggy 2)** is the lower drive, slot `S1`, boot choice 2 (Apple‑2). The ProFile is choice 3. Each drive keeps its own disk, head position, write protection and pending writes, so you can boot from either one and copy between them. Return to **A8 (Sony)** for 3.5-inch disks. Twiggy 1 is unused in that mode.
 
-Each Twiggy drive has an eject button: press `F1` for Twiggy 1 or `F2` for Twiggy 2, or use **Advanced → Eject Twiggy 1 / Eject Twiggy 2**. As on a real Lisa, the button only asks. Lisa OS ejects the disk once it has finished with it, and the floppy controller ejects it by itself when no software has the drive enabled.
+Each Twiggy drive has an eject button: press `F1` for Twiggy 1 or `F2` for Twiggy 2, or choose **Eject Twiggy 1** or **Eject Twiggy 2** on the main menu. Each command appears only while its drive has a disk inserted. As on a real Lisa, the button only asks. Lisa OS ejects the disk once it has finished with it, and the floppy controller ejects it by itself when no software has the drive enabled.
 
 Prefer a tagged Disk Copy 4.2 image (891,932 bytes, or 892,928 with archive
 padding). The core also recognizes 871,424-byte raw and 871,508-byte tagless
 Disk Copy images by size. Both store 851 sectors on side 0 followed by 851
-on side 1. Tagless images cannot preserve Lisa metadata. Use preformatted
-copies only. Guest boot and writes still need hardware testing.
+on side 1. Tagless images cannot preserve Lisa metadata. You can format a
+Twiggy disk in the core. Use a disposable writable copy when initializing a disk.
 
 The core writes sectors and tags into Disk Copy images without updating the header checksums, so Disk Copy and other emulators may call a disk damaged after the Lisa has written to it. To repair it, run `python3 tools/dc42_checksum.py --fix image.dc42`. Run it without `--fix` to only check the image. This applies to Sony disks too.
 
 ### OSD options
 
-**Video** contains the display controls. **Advanced** contains firmware, XL memory, Sony drive and LisaDAC options. ROM, RAM, drive and LisaDAC changes take effect only at **Apply & Reset**, not at the Lisa's own power switch. Until then, **Changes pending** shows in the main menu and on the Advanced page.
+Select **CPU ROM** and **I/O ROM** on the main menu. **Video** contains the display controls. **Advanced** contains the custom ROM loaders, XL RAM, Sony Drive and LisaDAC. ROM, RAM, drive and LisaDAC changes take effect only at **Apply & Reset**, not at the Lisa's own power switch. Until then, **Changes pending** shows in the main menu and on the Advanced page.
 
 **Load CPU ROM** accepts a combined 16 KiB image in 68000 byte order.
-**Load I/O ROM** accepts a 4 KiB image. Select the target revision first,
-then load a `.rom` or `.bin` file. Loading resets the machine and replaces
+**Load I/O ROM** accepts a 4 KiB image. Select the target revision on the main menu first,
+then open **Advanced** and load a `.rom` or `.bin` file. Loading resets the machine and replaces
 only that bank until the core is reloaded. The core checks transfer length
 in 16-bit words. It cannot identify the firmware revision or detect a
 missing final byte if the host pads it.
@@ -180,7 +180,7 @@ video on **HDMI and analog VGA**; keyboard and mouse; ProFile hard‑disk
 emulation; **Sony 400K floppy read and write**; **Z8530 serial ports (LisaTerminal
 etc.)**; SDRAM; 1×/2×/3× CPU speeds; auto power‑on and `F11` soft power‑off.
 
-Not yet working: **formatting / initializing a blank floppy** inside the core
+Not yet working: **formatting / initializing a blank Sony floppy** inside the core
 (mount an already‑formatted disk to read or write it).
 
 ---

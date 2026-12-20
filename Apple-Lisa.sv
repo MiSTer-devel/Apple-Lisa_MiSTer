@@ -14,6 +14,7 @@ module emu
 );
 
     reg twiggy = 0, cpu_3a = 0;
+    wire upper_disk_present, flp_disk_present;
     wire changes_pending;  // OSD settings that wait for Apply & Reset
     wire  [5:0] CONT_core;
 
@@ -96,7 +97,12 @@ module emu
         "H0S1,IM*DC*DSK,Floppy (Sony);",
         "h0S2,DC*IM*DSK,Floppy (Twiggy 1);",
         "h0S1,DC*IM*DSK,Floppy (Twiggy 2);",
-        "S0,IM*VHD,HDD;",
+        "h4TM,Eject Twiggy 1 (F1);",
+        "h5TN,Eject Twiggy 2 (F2);",
+        "S0,IM*VHD,ProFile HDD;",
+        "-;",
+        "O7,CPU ROM,H (Lisa),3A (XL);",
+        "O8,I/O ROM,A8 (Sony),40 (Twiggy);",
         "-;",
         "D2O34,RAM Size,512KB,1MB,1.5MB,2MB;",
         "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
@@ -107,16 +113,11 @@ module emu
         "P1O9A,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
         "P1OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
         "P2,Advanced;",
-        "P2O7,CPU ROM,H (Lisa),3A (XL);",
         "P2F2,ROMBIN,Load CPU ROM;",
-        "P2-;",
-        "P2O8,I/O ROM,A8 (Sony),40 (Twiggy);",
         "P2F3,ROMBIN,Load I/O ROM;",
         "P2-;",
         "D1P2OFG,XL RAM,Off,3.875MB,4MB;",
         "D0P2OH,Sony Drive,400K,800K;",
-        "h0P2TM,Eject Twiggy 1 (F1);",
-        "h0P2TN,Eject Twiggy 2 (F2);",
         "P2-;",
         "P2OKL,LisaDAC,Off,Slot 1,Slot 2,Slot 3;",
         "h3P2-;",
@@ -161,9 +162,11 @@ module emu
 
         .buttons(buttons),
         .status(status),
+        // Bits 5:4 follow the running drives even while a ROM change is pending.
         // Mask bits 3..0: changes pending, XL RAM active, H ROM selected,
         // Twiggy selected.
-        .status_menumask({12'd0, changes_pending, status[7] && (^status[16:15]),
+        .status_menumask({10'd0, twiggy && flp_disk_present, twiggy && upper_disk_present,
+                          changes_pending, status[7] && (^status[16:15]),
                           !status[7], status[8]}),
 
         .sd_lba(sd_lba),
@@ -896,7 +899,6 @@ module emu
     wire [3:0] flp_PH;
     wire       flp_HDS, flp_MT0, flp_MT1, flp_DR0n, flp_DR1n, flp_WRD, flp_WRQn, flp_PWM;
     wire       flp_rda, flp_sns;
-    wire       flp_disk_present;
     // Each drive idles RDA high and SNS low while deselected.
     wire       lower_rda, lower_sns, upper_rda, upper_sns;
     assign flp_rda = lower_rda & upper_rda;
@@ -939,7 +941,6 @@ module emu
     // ---- Upper Twiggy drive (slot 2, Apple+1) ------------------------------
     // Twiggy mode only. Selected by DR0 and spun by MT0; it never answers in
     // Sony mode, so the A8 configuration is unchanged.
-    wire upper_disk_present;
     sony_drive #(.UPPER(1)) upper_i (
         .clk_sys(clk_sys),
         .reset(!n_reset),
