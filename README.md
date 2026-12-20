@@ -1,5 +1,12 @@
 # Apple Lisa for MiSTer
 
+> [!WARNING]
+> **Upgrade before writing to Twiggy or Sony disks.** The 20261216 release can
+> lose writes while the core is saving another sector or an earlier version of the same sector.
+> [Download Apple-Lisa 20261220](releases/Apple-Lisa_20261220.rbf?raw=true)
+> to get the fix. Back up your images first. Updating the core cannot restore
+> data already lost.
+
 A hardware-accurate **Apple Lisa** (Lisa 1 / Lisa 2/5) core for the
 [MiSTer FPGA](https://github.com/MiSTer-devel/Main_MiSTer/wiki) platform
 (DE10‑Nano / Cyclone V).
@@ -20,7 +27,7 @@ the AM9512 FPU, the MMU, and the video state machine.
 
 ## Quick start
 
-1. Copy `Apple-Lisa.rbf` to `/media/fat/_Computer/` (or wherever you keep cores)
+1. Copy `Apple-Lisa_20261220.rbf` to `/media/fat/_Computer/` (or wherever you keep cores)
    on your MiSTer SD card.
 2. Put ProFile hard‑disk images under `/media/fat/games/Apple-Lisa/`.
 3. Launch the core. It powers on automatically and boots from the mounted
@@ -77,7 +84,7 @@ For MacWorks Plus, select **I/O ROM → A8**, **Advanced → Sony Drive → 800K
 
 To save documents from the desktop, mount a Sony disk already formatted for Lisa Office System. As with the ProFile, let the drive settle after a save and power down cleanly with `F11`: a sector written immediately before an abrupt eject may not be flushed.
 
-### Mounting a Twiggy disk (experimental)
+### Mounting a Twiggy disk
 
 Choose **I/O ROM → 40 (Twiggy)** and **Apply & Reset**. The Lisa 1 has two Twiggy drives, and the OSD lists them in the boot menu's order: **Floppy (Twiggy 1)** is the upper drive, slot `S2`, boot choice 1 (Apple‑1). **Floppy (Twiggy 2)** is the lower drive, slot `S1`, boot choice 2 (Apple‑2). The ProFile is choice 3. Each drive keeps its own disk, head position, write protection and pending writes, so you can boot from either one and copy between them. Return to **A8 (Sony)** for 3.5-inch disks. Twiggy 1 is unused in that mode.
 
@@ -89,7 +96,12 @@ Disk Copy images by size. Both store 851 sectors on side 0 followed by 851
 on side 1. Tagless images cannot preserve Lisa metadata. You can format a
 Twiggy disk in the core. Use a disposable writable copy when initializing a disk.
 
-The core writes sectors and tags into Disk Copy images without updating the header checksums, so Disk Copy and other emulators may call a disk damaged after the Lisa has written to it. To repair it, run `python3 tools/dc42_checksum.py --fix image.dc42`. Run it without `--fix` to only check the image. This applies to Sony disks too.
+### Disk Copy checksums for both drives
+
+The core writes sectors and tags without updating the Disk Copy header checksums.
+After ejecting the disk, check a copy with `python3 tools/dc42_checksum.py image.dc42`.
+Once you have verified the contents, use `python3 tools/dc42_checksum.py --fix image.dc42`
+to update the checksums. This cannot recover missing writes or repair damaged sectors.
 
 ### OSD options
 
@@ -103,9 +115,9 @@ in 16-bit words. It cannot identify the firmware revision or detect a
 missing final byte if the host pads it.
 
 
-- **RAM Size** — 512 KB / 1 MB / 1.5 MB / 2 MB. **Note:** the Lisa needs at least
+- **Memory** — 512 KB / 1 MB / 1.5 MB / 2 MB. **Note:** the Lisa needs at least
   1 MB for the Office System; 512 KB is only useful for the boot ROM diagnostics.
-- **XL RAM** (3A only) — experimental MacWorks expansion. Select **3A**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override RAM Size. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified.
+- **XL RAM** (3A only) — experimental MacWorks expansion. Select **3A**, choose **3.875 MB** or **4 MB**, then use **Apply & Reset** and let the memory test finish. Both sizes override the Memory setting. **Off** or the H ROM restores the standard size on reset. Use 3.875 MB for MacWorks Plus 1.0.15. Guest compatibility and MiSTer hardware operation remain unverified.
 - **CPU Speed** — 1× (the real ~5 MHz Lisa), 2×, 3×, or experimental 4× (~20 MHz).
   The higher speeds also increase the video refresh rate. If you see display
   artifacts or instability at 4×, switch back to 3×.
@@ -180,10 +192,12 @@ video on **HDMI and analog VGA**; keyboard and mouse; ProFile hard‑disk
 emulation; **Sony 400K floppy read and write**; **Z8530 serial ports (LisaTerminal
 etc.)**; SDRAM; 1×/2×/3× CPU speeds; auto power‑on and `F11` soft power‑off.
 
-**Sony floppy initialization** is unverified on hardware. In simulation, the A8
-ROM formatted and verified track 0 of a 400K disk. A separate whole-disk
-command cleared data and tags on the first three tracks before the test stopped.
-Use a disposable copy for initialization tests.
+Both **Twiggy drives** support reading, writing, formatting and ejecting disks.
+The **Macintosh XL** features remain experimental, including the 3A Screen Kit,
+expanded XL RAM and Sony 800K mode.
+
+The Sony 400K simulation verified track 0 and checked data and tags on the
+first three tracks during initialization. Use a disposable copy when formatting.
 
 ---
 

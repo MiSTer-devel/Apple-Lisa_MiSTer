@@ -44,11 +44,7 @@ module emu
     assign LED_DISK  = {1'b0, |disk_led_cnt};
     assign LED_POWER = 0;
     assign BUTTONS   = 0;
-    // Lisa native video is ~720x364 @ ~22.75 kHz Hsync -- BELOW a standard VGA
-    // monitor's ~31 kHz sync floor, and a scandoubler only reaches ~45.5 kHz
-    // (still non-standard). Force the analog DAC to mirror the ascal-scaled,
-    // standard-timing signal so a real VGA monitor can lock. (HDMI is always fed
-    // by the scaler regardless; this only affects the analog output.)
+    // FIXME: We should allow emitting the true analog signal
     assign VGA_SCALER= 1;
     assign VGA_DISABLE = 0;
     assign HDMI_FREEZE = 0;
@@ -60,8 +56,7 @@ module emu
     // UART: whichever channel transmits pulls the line low, the idle one stays
     // high. The host RxD is broadcast to both channels' RxD (the inactive channel
     // ignores it). So BOTH Lisa serial ports work over the one MiSTer UART --
-    // Serial A (4.000 MHz PCLK) and Serial B (exact 3.6864 MHz, required for 19200;
-    // Lisa Terminal itself directs 19200 to port B, which is why A alone failed).
+    // Serial A (4.000 MHz PCLK) and Serial B (exact 3.6864 MHz, needed for 19200).
     // CTS/DCD are held asserted at the SCC so TX/RX are never gated; RTS/DTR (from
     // B) are surfaced to the host, inverted to the UART's active-high sense.
     wire scc_txda, scc_txdb, scc_rtsb_n, scc_dtrb_n;
@@ -71,8 +66,7 @@ module emu
 
     // Aspect Ratio Configuration. "Original" is the real screen shape: the
     // Lisa's ~4:3 with the H ROM, the Screen Kit's square pixels (608:431)
-    // with the 3A ROM. There is no raw pixel-count option: 720:364 would
-    // stretch the H ROM picture to ~2:1. ar 1..3 map to video_freak's
+    // with the 3A ROM. ar 1..3 map to video_freak's
     // Full Screen / ARC1 / ARC2 codes (ARX 1..3, ARY 0).
     wire [1:0] ar = status[10:9];
     wire [11:0] ar_nx = cpu_3a ? 12'd608 : 12'd4;
@@ -96,15 +90,15 @@ module emu
         "-;",
         "H0S1,IM*DC*DSK,Floppy (Sony);",
         "h0S2,DC*IM*DSK,Floppy (Twiggy 1);",
-        "h0S1,DC*IM*DSK,Floppy (Twiggy 2);",
         "h4TM,Eject Twiggy 1 (F1);",
+        "h0S1,DC*IM*DSK,Floppy (Twiggy 2);",
         "h5TN,Eject Twiggy 2 (F2);",
         "S0,IM*VHD,ProFile HDD;",
         "-;",
         "O7,CPU ROM,H (Lisa),3A (XL);",
         "O8,I/O ROM,A8 (Sony),40 (Twiggy);",
         "-;",
-        "D2O34,RAM Size,512KB,1MB,1.5MB,2MB;",
+        "D2O34,Memory,512KB,1MB,1.5MB,2MB;",
         "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
         "-;",
         "P1,Video;",
@@ -118,7 +112,6 @@ module emu
         "P2-;",
         "D1P2OFG,XL RAM,Off,3.875MB,4MB;",
         "D0P2OH,Sony Drive,400K,800K;",
-        "P2-;",
         "P2OKL,LisaDAC,Off,Slot 1,Slot 2,Slot 3;",
         "h3P2-;",
         "h3P2-,Changes pending;",
@@ -140,9 +133,12 @@ module emu
     wire [26:0] ioctl_addr;
     wire [15:0] ioctl_data;
 
-    // HPS SD/disk-image signals. Three virtual drives: slot 0 = ProFile hard
-    // disk, slot 1 = Sony or lower Twiggy, slot 2 = upper Twiggy. hps_io makes the per-slot signals arrays /
-    // vectors of width VDNUM; the buff_addr/dout/wr bus is shared.
+    // HPS SD/disk-image signals.
+    // slot 0 = ProFile hard disk
+    // slot 1 = Sony or lower Twiggy
+    // slot 2 = upper Twiggy
+    // hps_io makes the per-slot signals arrays / vectors of width VDNUM; the
+    // buff_addr/dout/wr bus is shared.
     wire [31:0] sd_lba[3];
     wire  [2:0] sd_rd;
     wire  [2:0] sd_wr;
