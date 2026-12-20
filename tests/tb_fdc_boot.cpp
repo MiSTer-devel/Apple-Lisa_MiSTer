@@ -361,9 +361,9 @@ static void write_test() {
     printf("PASS %u sector written just before eject reached the image\n", cycles);
 }
 
-// What Lisa OS sends to format a Twiggy: one RWTS op 3 at side 0 track 0,
-// after it writes $FF to the confirm byte (offset 7). ROM 40 formats the
-// timing track first, then every track. Report where it stops.
+// RWTS op 3 with $FF at offset 7 confirms a whole-disk format.
+// ROM 40 formats the timing track first, then every track. On A8, test
+// one track and then the first track changes of a whole-disk format.
 static void format_test() {
     allow_writes = true;
     cycle_cap = ~0ull;
@@ -373,6 +373,51 @@ static void format_test() {
     put(5, 0);
     put(6, 0);
     put(7, 0xff);
+    if (!dut.twiggy) {
+        // A8 ops 3 and 5 enter $1BDD. Op 5 verifies just this track ($1BF8).
+        cycle_cap = total_cycles + 380000000;
+        command(5, 0x81);
+        unsigned last = 0;
+        while (!dut.pb4) {
+            tick();
+            unsigned pc = dut.ma & 0x1fff;
+            if (pc == last) continue;
+            last = pc;
+            if (pc == 0x1cb0 || pc == 0x1cfa || pc == 0x1d12)
+                printf("%u A8 %04x sector=%d gap=%d count=%02x%02x retries=%d/%d bad=%d writes=%u\n",
+                       cycles, pc, peek(0x34), peek(0x2b), peek(0x5d), peek(0x5c),
+                       peek(0x26), peek(0x19), peek(0x1d0), writes);
+        }
+        printf("A8 format status %02x bad sectors %d\n", peek(8), peek(0x1d0));
+        // Compare the entire synthetic tagged DC42, including bytes sharing
+        // an SD block with a formatted sector. Zone 0 has 12 sectors/track.
+        auto check_tracks = [](int tracks) {
+            for (int i = 0; i < 419284; ++i) {
+                bool cleared = (i >= 84 && i < 84 + tracks * 12 * 512) ||
+                               (i >= 409684 && i < 409684 + tracks * 12 * 12);
+                unsigned char expected = cleared ? 0 : (i ^ (i >> 8) ^ (i >> 16));
+                if (image[i] != expected) {
+                    printf("image offset %d expected %02x got %02x\n", i, expected, image[i]);
+                    fail("Sony format image mismatch");
+                }
+            }
+            printf("PASS Sony tracks 0 through %d blank, remaining image unchanged\n", tracks - 1);
+        };
+        check_tracks(1);
+        if (peek(8) || peek(0x1d0)) fail("Sony track format failed");
+        command(0xcc, 0x85);
+        while (dut.pb4) tick();
+        put(7, 0xff);
+        command(3, 0x81);
+        // At entry to the track 3 write routine, track 2 should be flushed.
+        while (!dut.pb4) {
+            tick();
+            if (dut.ma == 0x1c78 && peek(0x35) == 3) break;
+        }
+        if (dut.pb4) fail("Sony disk format stopped early");
+        check_tracks(3);
+        return;
+    }
     command(3, 0x81);
     // S1f7f stores each revolution count at D9a:D99 (ROM wants $494F-$49E6)
     // and counts its speed retries down in D9b.
@@ -507,7 +552,7 @@ int main(int argc, char **argv) {
     bool write = race || verify || seeks || format || eject || (argc > 1 && !strcmp(argv[1], "write"));
     if (write) { --argc; ++argv; }
     dut.twiggy = !(argc > 1 && !strcmp(argv[1], "sony"));
-    if ((dut.upper || write) && !dut.twiggy) fail("upper and write are Twiggy only");
+    if ((dut.upper || (write && !format)) && !dut.twiggy) fail("upper and write are Twiggy only");
     if (argc > 1 && dut.twiggy) {
         FILE *f = fopen(argv[1], "rb");
         if (!f || fread(image, 1, sizeof image, f) != sizeof image || fgetc(f) != EOF)

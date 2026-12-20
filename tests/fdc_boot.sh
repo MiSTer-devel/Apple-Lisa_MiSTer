@@ -1,6 +1,8 @@
 #!/bin/bash
 # From repository root: bash tests/fdc_boot.sh [upper] [write | race | verify | seek | format | eject] [path/to/t001.dc42 | sony]
 # No argument uses synthetic Twiggy sectors. Optional image is read-only.
+# "format sony" checks A8 track 0 verification and stops the disk format
+# before track 3. Only the Twiggy format runs through the entire disk.
 # FDC_TIMEOUT (default 900s) caps the run; a whole-disk format needs hours.
 set -eu
 mode=(); while [[ $# -gt 0 && ($1 == upper || $1 == write || $1 == race || $1 == verify || $1 == seek || $1 == format || $1 == eject) ]]; do mode+=("$1"); shift; done

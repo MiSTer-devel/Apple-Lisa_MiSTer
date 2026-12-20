@@ -180,8 +180,10 @@ video on **HDMI and analog VGA**; keyboard and mouse; ProFile hard‑disk
 emulation; **Sony 400K floppy read and write**; **Z8530 serial ports (LisaTerminal
 etc.)**; SDRAM; 1×/2×/3× CPU speeds; auto power‑on and `F11` soft power‑off.
 
-Not yet working: **formatting / initializing a blank Sony floppy** inside the core
-(mount an already‑formatted disk to read or write it).
+**Sony floppy initialization** is unverified on hardware. In simulation, the A8
+ROM formatted and verified track 0 of a 400K disk. A separate whole-disk
+command cleared data and tags on the first three tracks before the test stopped.
+Use a disposable copy for initialization tests.
 
 ---
 

@@ -88,6 +88,8 @@ module tb_fdc_boot(
     always @(posedge clk) begin
         t_tt <= drive.tt_count;
         t_commits <= drive.wr_commits;
+        if (!twiggy && drive.wr_commits != t_commits)
+            $display("SONY data track %0d sector %0d dirty %h", drive.driveTrack, drive.wr_sector, drive.wr_dirty);
         if (drive.timing_loaded && drive.tt_count != t_tt && drive.tt_count != 0)
             $display("TIMING header slot %0d sector %0d side %0d format %02x",
                      drive.tt_count - 1, drive.wr_hdr[17:12], drive.wr_hdr[11:6],
