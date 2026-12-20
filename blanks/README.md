@@ -1,6 +1,6 @@
 # Blank ProFile disks
 
-[ProFile-blanks.zip](ProFile-blanks.zip) is the canonical set. Extract a fresh copy for each test. Mount the extracted `.image` using **Mount Hard Disk**, boot the Lisa installer from floppy and initialize the disk there. These images have no filesystem or boot software.
+Extract a fresh copy from [ProFile-blanks.zip](ProFile-blanks.zip). Mount the `.image` file using **ProFile HDD**, boot the Lisa installer from floppy and initialize the disk there. These images have no filesystem or boot software.
 
 | Image | 532-byte blocks | File bytes | Spare table bytes 18–20 |
 | --- | ---: | ---: | --- |
