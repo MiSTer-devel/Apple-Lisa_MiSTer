@@ -70,7 +70,7 @@ module z8530_scc #(
     input  wire        clk,           // CPU/bus clock (register file, interrupts, RR mux)
     input  wire        pclk,          // Alternative BRG/serializer clock (Zilog "PCLK")
     input  wire        sclk,          // Primary BRG/serializer clock (e.g. 3.6864 MHz)
-    input  wire        pclk_en,       // Ch-A serial-domain enable strobe (~3.9 MHz); gates the pclk-sourced BRG
+    input  wire        pclk_en,       // Ch-A serial-domain enable strobe (4.000 MHz PCLK); gates the pclk-sourced BRG
     input  wire        sclk_en,       // Ch-B serial-domain enable strobe (3.6864 MHz); gates the sclk-sourced BRG
     input  wire        reset_n,       // Active low reset (async assert)
 
@@ -294,7 +294,7 @@ wire sclk_a = (BRG_SRC_A != 0) ? sclk : pclk;
 wire sclk_b = (BRG_SRC_B != 0) ? sclk : pclk;
 // Single-clock + enable conversion: every sclk-domain block below now runs on
 // `clk` (== clk_sys) and advances only on these strobes, so the BRG counts at
-// the true 3.6864/3.9 MHz average instead of 81.5 MHz. Mirrors the BRG_SRC mux.
+// the true 3.6864/4.000 MHz average instead of 81.5 MHz. Mirrors the BRG_SRC mux.
 wire sclk_a_en = (BRG_SRC_A != 0) ? sclk_en : pclk_en;
 wire sclk_b_en = (BRG_SRC_B != 0) ? sclk_en : pclk_en;
 

@@ -14,6 +14,7 @@ module emu
 );
 
     reg twiggy = 0, cpu_3a = 0;
+    wire upper_disk_present, flp_disk_present;
     wire changes_pending;  // OSD settings that wait for Apply & Reset
     wire  [5:0] CONT_core;
 
@@ -43,11 +44,7 @@ module emu
     assign LED_DISK  = {1'b0, |disk_led_cnt};
     assign LED_POWER = 0;
     assign BUTTONS   = 0;
-    // Lisa native video is ~720x364 @ ~22.75 kHz Hsync -- BELOW a standard VGA
-    // monitor's ~31 kHz sync floor, and a scandoubler only reaches ~45.5 kHz
-    // (still non-standard). Force the analog DAC to mirror the ascal-scaled,
-    // standard-timing signal so a real VGA monitor can lock. (HDMI is always fed
-    // by the scaler regardless; this only affects the analog output.)
+    // FIXME: We should allow emitting the true analog signal
     assign VGA_SCALER= 1;
     assign VGA_DISABLE = 0;
     assign HDMI_FREEZE = 0;
@@ -59,8 +56,7 @@ module emu
     // UART: whichever channel transmits pulls the line low, the idle one stays
     // high. The host RxD is broadcast to both channels' RxD (the inactive channel
     // ignores it). So BOTH Lisa serial ports work over the one MiSTer UART --
-    // Serial A (~3.9 MHz clock) and Serial B (exact 3.6864 MHz, required for 19200;
-    // Lisa Terminal itself directs 19200 to port B, which is why A alone failed).
+    // Serial A (4.000 MHz PCLK) and Serial B (exact 3.6864 MHz, needed for 19200).
     // CTS/DCD are held asserted at the SCC so TX/RX are never gated; RTS/DTR (from
     // B) are surfaced to the host, inverted to the UART's active-high sense.
     wire scc_txda, scc_txdb, scc_rtsb_n, scc_dtrb_n;
@@ -70,8 +66,7 @@ module emu
 
     // Aspect Ratio Configuration. "Original" is the real screen shape: the
     // Lisa's ~4:3 with the H ROM, the Screen Kit's square pixels (608:431)
-    // with the 3A ROM. There is no raw pixel-count option: 720:364 would
-    // stretch the H ROM picture to ~2:1. ar 1..3 map to video_freak's
+    // with the 3A ROM. ar 1..3 map to video_freak's
     // Full Screen / ARC1 / ARC2 codes (ARX 1..3, ARY 0).
     wire [1:0] ar = status[10:9];
     wire [11:0] ar_nx = cpu_3a ? 12'd608 : 12'd4;
@@ -93,27 +88,30 @@ module emu
     localparam CONF_STR = {
         "Apple-Lisa;UART19200:9600:4800:2400:1200:300;",
         "-;",
-        "S0,IM*VHD,HDD;",
         "H0S1,IM*DC*DSK,Floppy (Sony);",
-        "h0S1,DC*IM*DSK,Floppy (Twiggy);",
+        "h0S2,DC*IM*DSK,Floppy (Twiggy 1);",
+        "h4TM,Eject Twiggy 1 (F1);",
+        "h0S1,DC*IM*DSK,Floppy (Twiggy 2);",
+        "h5TN,Eject Twiggy 2 (F2);",
+        "S0,IM*VHD,ProFile HDD;",
         "-;",
-        "D2O34,RAM Size,512KB,1MB,1.5MB,2MB;",
+        "O7,CPU ROM,H (Lisa),3A (XL);",
+        "O8,I/O ROM,A8 (Sony),40 (Twiggy);",
+        "-;",
+        "D2O34,Memory,512KB,1MB,1.5MB,2MB;",
         "O56,CPU Speed,5 MHz,10 MHz,15 MHz,20 MHz;",
         "-;",
         "P1,Video;",
+        "P1ODE,Monitor,White,Green,Amber;",
+        "P1-;",
         "P1O9A,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
         "P1OBC,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
-        "P1ODE,Monitor,Paper White,Green CRT,Amber CRT;",
         "P2,Advanced;",
-        "P2O7,CPU ROM,H,3A;",
         "P2F2,ROMBIN,Load CPU ROM;",
-        "P2-;",
-        "P2O8,I/O ROM,A8 (Sony),40 (Twiggy);",
         "P2F3,ROMBIN,Load I/O ROM;",
         "P2-;",
         "D1P2OFG,XL RAM,Off,3.875MB,4MB;",
         "D0P2OH,Sony Drive,400K,800K;",
-        "P2-;",
         "P2OKL,LisaDAC,Off,Slot 1,Slot 2,Slot 3;",
         "h3P2-;",
         "h3P2-,Changes pending;",
@@ -135,31 +133,36 @@ module emu
     wire [26:0] ioctl_addr;
     wire [15:0] ioctl_data;
 
-    // HPS SD/disk-image signals. Two virtual drives: slot 0 = ProFile hard
-    // disk, slot 1 = Sony or Twiggy floppy. hps_io makes the per-slot signals arrays /
-    // vectors of width VDNUM; the buff_addr/dout/wr bus is shared.
-    wire [31:0] sd_lba[2];
-    wire  [1:0] sd_rd;
-    wire  [1:0] sd_wr;
-    wire  [1:0] sd_ack;
+    // HPS SD/disk-image signals.
+    // slot 0 = ProFile hard disk
+    // slot 1 = Sony or lower Twiggy
+    // slot 2 = upper Twiggy
+    // hps_io makes the per-slot signals arrays / vectors of width VDNUM; the
+    // buff_addr/dout/wr bus is shared.
+    wire [31:0] sd_lba[3];
+    wire  [2:0] sd_rd;
+    wire  [2:0] sd_wr;
+    wire  [2:0] sd_ack;
     wire  [7:0] sd_buff_addr;
     wire [15:0] sd_buff_dout;
-    wire [15:0] sd_buff_din[2];
+    wire [15:0] sd_buff_din[3];
     wire        sd_buff_wr;
-    wire  [1:0] img_mounted;
+    wire  [2:0] img_mounted;
     wire [63:0] img_size;
     wire        img_readonly;
 
-    hps_io #(.CONF_STR(CONF_STR), .VDNUM(2), .WIDE(1)) hps_io
+    hps_io #(.CONF_STR(CONF_STR), .VDNUM(3), .WIDE(1)) hps_io
     (
         .clk_sys(clk_sys),
         .HPS_BUS(HPS_BUS),
 
         .buttons(buttons),
         .status(status),
+        // Bits 5:4 follow the running drives even while a ROM change is pending.
         // Mask bits 3..0: changes pending, XL RAM active, H ROM selected,
         // Twiggy selected.
-        .status_menumask({12'd0, changes_pending, status[7] && (^status[16:15]),
+        .status_menumask({10'd0, twiggy && flp_disk_present, twiggy && upper_disk_present,
+                          changes_pending, status[7] && (^status[16:15]),
                           !status[7], status[8]}),
 
         .sd_lba(sd_lba),
@@ -606,7 +609,7 @@ module emu
                 vga_g_val = {gray[7:1], 1'b0} + {gray[7:2], 2'b00}; // approx gray * 0.75
                 vga_b_val = 8'h00;
             end
-            default: begin // Paper White
+            default: begin // White
                 vga_r_val = gray;
                 vga_g_val = gray;
                 vga_b_val = gray;
@@ -892,14 +895,17 @@ module emu
     wire [3:0] flp_PH;
     wire       flp_HDS, flp_MT0, flp_MT1, flp_DR0n, flp_DR1n, flp_WRD, flp_WRQn, flp_PWM;
     wire       flp_rda, flp_sns;
-    wire       flp_disk_present;
+    // Each drive idles RDA high and SNS low while deselected.
+    wire       lower_rda, lower_sns, upper_rda, upper_sns;
+    assign flp_rda = lower_rda & upper_rda;
+    assign flp_sns = lower_sns | upper_sns;
 
     sony_drive sony_i (
         .clk_sys(clk_sys),
         .reset(!n_reset),
 
         // drive-mechanism boundary (from top.sv ESFLOPPY outputs)
-        .twiggy(twiggy), .sns(flp_sns),
+        .twiggy(twiggy), .sns(lower_sns), .eject_button(eject_lower),
         .drive800k(status[17] && !status[8]),
         .PH(flp_PH),
         .HDS(flp_HDS),
@@ -909,7 +915,7 @@ module emu
         ._DR1(flp_DR1n),
         .WRD(flp_WRD),
         ._WRQ(flp_WRQn),
-        .rda_serial(flp_rda),
+        .rda_serial(lower_rda),
 
         // media / OSD
         .img_mounted(img_mounted[1]),
@@ -925,6 +931,37 @@ module emu
         .sd_buff_addr(sd_buff_addr),
         .sd_buff_dout(sd_buff_dout),
         .sd_buff_din(sd_buff_din[1]),
+        .sd_buff_wr(sd_buff_wr)
+    );
+
+    // ---- Upper Twiggy drive (slot 2, Apple+1) ------------------------------
+    // Twiggy mode only. Selected by DR0 and spun by MT0; it never answers in
+    // Sony mode, so the A8 configuration is unchanged.
+    sony_drive #(.UPPER(1)) upper_i (
+        .clk_sys(clk_sys),
+        .reset(!n_reset),
+        .twiggy(twiggy), .sns(upper_sns), .eject_button(eject_upper),
+        .drive800k(1'b0),
+        .PH(flp_PH),
+        .HDS(flp_HDS),
+        .MT0(flp_MT0),
+        .MT1(flp_MT1),
+        ._DR0(flp_DR0n),
+        ._DR1(flp_DR1n),
+        .WRD(flp_WRD),
+        ._WRQ(flp_WRQn),
+        .rda_serial(upper_rda),
+        .img_mounted(img_mounted[2]),
+        .img_size(img_size),
+        .img_readonly(img_readonly),
+        .disk_present(upper_disk_present),
+        .sd_lba(sd_lba[2]),
+        .sd_rd(sd_rd[2]),
+        .sd_wr(sd_wr[2]),
+        .sd_ack(sd_ack[2]),
+        .sd_buff_addr(sd_buff_addr),
+        .sd_buff_dout(sd_buff_dout),
+        .sd_buff_din(sd_buff_din[2]),
         .sd_buff_wr(sd_buff_wr)
     );
 
@@ -976,6 +1013,17 @@ module emu
         if (pwr_pulse != 0) pwr_pulse <= pwr_pulse - 20'd1;
     end
     wire lisa_pwrsw_n = (pwr_pulse == 20'd0);               // active-low press
+
+    // Twiggy eject buttons: F1 or the OSD presses Twiggy 1's (upper drive),
+    // F2 Twiggy 2's (lower). Like the real button, a press only asks; the
+    // controller and the OS decide whether to eject. The drive latches it.
+    wire f1_evt = ps2_evt && !ps2_key[8] && ps2_key[7:0] == 8'h05;
+    wire f2_evt = ps2_evt && !ps2_key[8] && ps2_key[7:0] == 8'h06;
+    reg  eject_upper = 1'b0, eject_lower = 1'b0;
+    always @(posedge clk_sys) begin
+        eject_upper <= (f1_evt && ps2_key[9]) || status[22];
+        eject_lower <= (f2_evt && ps2_key[9]) || status[23];
+    end
 
     // Instantiate Apple Lisa Motherboard core (top)
     top core (
