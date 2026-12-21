@@ -21,6 +21,7 @@ module tb_twiggy_rom;
             .DO(dout), .WE(we), .IRQ(1'b0), .NMI(1'b0), .RDY(1'b1));
     sony_gcr_encoder enc(.clk(clk), .rst(reset), .ready(ready), .side(side),
         .sides(1'b0), .twiggy(1'b1), .spt(5'd22), .track(7'd3),
+        .timing(1'b0), .header(24'd0), .rev_cells_target(18'd0), .sync_cells(4'd11),
         .o_sector(sector), .o_srcoff(), .idata(8'd0), .odata(encoded), .o_sync());
 
     always @(posedge clk) begin

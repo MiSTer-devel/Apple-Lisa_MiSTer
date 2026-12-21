@@ -22,7 +22,7 @@ module tb_sony_media;
     integer checks, before_rd, before_wr;
 
     sony_drive dut (
-        .clk_sys(clk), .reset(reset), .twiggy(1'b0), .drive800k(upgrade), .PH(ph), .HDS(hds),
+        .clk_sys(clk), .reset(reset), .twiggy(1'b0), .eject_button(1'b0), .drive800k(upgrade), .PH(ph), .HDS(hds),
         .MT0(1'b0), .MT1(1'b0), ._DR0(1'b0), ._DR1(1'b1),
         .WRD(1'b0), ._WRQ(1'b1), .rda_serial(rda),
         .img_mounted(mount), .img_size(size), .img_readonly(readonly),
